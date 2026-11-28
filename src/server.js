@@ -18,6 +18,7 @@ import { adminEmails, makeToken, readToken, verifyGoogle, roleOf, canRead, canRe
 import { buildDailyReport, dayStr, localHM } from './report.js';
 import { nextTicket, pubIndex, validPub, orderPage } from './orderpage.js';
 import { qrPng, qrSvg } from './qr.js';
+import { legalPage } from './legal.js';
 
 const env = process.env;
 const PORT = Number(env.PORT) || 10000;
@@ -216,6 +217,15 @@ export const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/cron/daily') { if (dbError) return send(res, 503, dbError); return send(res, 200, await runDailyAll()); }
+
+    // privacy policy, terms of service, data deletion (public; Meta asks for these links)
+    const lm = /^\/(?:(ft|ht)\/)?(privacy|terms|data-deletion)\/?$/.exec(p);
+    if (lm && req.method === 'GET') {
+      const co = (lm[1] && byId(lm[1])) || byId(String(url.searchParams.get('co') || '')) || domainCo(req.headers.host) || COMPANIES[0];
+      const st = (!dbError && scopes.get(co.id).get('settings', 'shop')) || {};
+      const html = legalPage(lm[2], { name: st.shopName || co.name, phone: st.phone || '', email: env.CONTACT_EMAIL || st.email || adminEmails(ENV.get(co.id))[0] || '', address: st.address || 'Dodoma, Tanzania', short: co.short });
+      return send(res, 200, brandify(html, co), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=600' });
+    }
 
     if (p === '/qr/sample.png' || p === '/qr/sample.svg') { // sample picture for Meta's template review / the preview
       const link = `${site(req)}/o/sample`;
