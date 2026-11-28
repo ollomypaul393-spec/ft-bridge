@@ -198,7 +198,7 @@ export const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (p === '/healthz') return send(res, 200, setupProblems.length ? 'setup problem: ' + setupProblems.join(' ') : dbError ? 'starting' : 'ok');
-    if (setupProblems.length && !p.startsWith('/api/')) return send(res, 503, `This app needs a fix in Render → Environment:\n\n- ${setupProblems.join('\n- ')}\n\nAfter fixing, click Save Changes and wait for the app to restart.`);
+    if (setupProblems.length && !p.startsWith('/api/') && !/^\/(?:(?:ft|ht)\/)?(privacy|terms|data-deletion)\/?$/.test(p)) return send(res, 503, `This app needs a fix in Render → Environment:\n\n- ${setupProblems.join('\n- ')}\n\nAfter fixing, click Save Changes and wait for the app to restart.`);
 
     // FT Alerts / HT Alerts — the owner's notification app, one per company
     for (const co of [...COMPANIES].sort((a, b) => b.prefix.length - a.prefix.length)) {
