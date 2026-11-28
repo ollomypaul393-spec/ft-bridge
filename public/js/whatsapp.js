@@ -2,9 +2,9 @@
 /* ================= WhatsApp (Meta Cloud API) + push alerts + email, via the FT Bridge connector (Render) ================= */
 const WA_SERVER='FT Bridge';
 const WA_TPL={
-  receipt:{name:'order_receipt',n:6,img:true,
-    en:'Hello {{1}}, thank you for choosing {{2}}. Your receipt for order {{3}} is in the picture above. Balance {{4}}, ready by {{5}}. Show the QR code or your ticket number when you collect. See your order anytime: {{6}}',
-    sw:'Habari {{1}}, asante kwa kuchagua {{2}}. Risiti ya oda yako {{3}} iko kwenye picha hapo juu. Salio {{4}}, itakuwa tayari {{5}}. Onyesha QR code au namba ya tiketi unapokuja kuchukua. Angalia oda yako wakati wowote: {{6}}'},
+  receipt:{name:'order_receipt',n:2,img:true,
+    en:'Your receipt from {{1}} – order {{2}}. Thank you!',
+    sw:'Risiti yako kutoka {{1}} – oda {{2}}. Asante!'},
   ready:{name:'order_ready',n:4,
     en:'Hello {{1}}, your clothes at {{2}} (ticket {{3}}) are ready for pickup. Balance to pay: {{4}}. Thank you!',
     sw:'Habari {{1}}, nguo zako {{2}} (tiketi {{3}}) ziko tayari kuchukuliwa. Salio la kulipa: {{4}}. Asante!'},
@@ -35,7 +35,7 @@ function intlPhone(p){let d=String(p||'').replace(/\D/g,'');const cc=String(S().
 function waItems(o){const its=(o.items||[]).filter(i=>i.service!=='fee');let t=its.map(i=>`${i.qty} ${i.garment}${SVC().length>1?' ('+svc(i.service)+')':''}`).join(', ');if(t.length>300)t=t.slice(0,297)+'...';return t||'items'}
 function waParams(kind,o){
   const s=S(),c=calc(o),first=String(o.customerName||'Customer').split(' ')[0],bal=o.accountId?'on account':money(Math.max(0,c.bal));
-  if(kind==='receipt')return [first,s.shopName,o.ticket,bal,fmtD(o.dueDate),trackLink(o)||'ask the shop'];
+  if(kind==='receipt')return [s.shopName,o.ticket];
   if(kind==='ready')return [first,s.shopName,o.ticket,bal];
   return [first,s.shopName,o.ticket,fmtD(o.dueDate),bal];
 }
@@ -158,7 +158,7 @@ VIEWS.whatsapp=()=>{
   <h3 class="h3">Templates to submit to Meta (${d.waLang==='sw'?'Kiswahili':'English'})</h3>
   <div class="grid g3">${Object.entries(WA_TPL).map(([k,t])=>`<div class="card"><div class="spread"><b class="mono">${esc(waDraft['waTpl_'+k]||t.name)}</b><span class="small muted">Utility · ${d.waLang}${t.owner?' · <b>to you</b>':''}</span></div>${t.img&&d.waQr!==false?`<div class="small" style="margin:6px 0"><b>Header:</b> Image — upload any receipt picture (open an order → 🖼 Save picture) when Meta asks for a sample</div>`:''}<p class="small" style="background:#faf9f5;border:1px solid var(--line);border-radius:10px;padding:10px;white-space:pre-wrap">${esc(t[d.waLang]||t.en)}</p>${d.waFooter?`<div class="small muted" style="margin:-6px 0 8px">Footer: <i>${esc(d.waFooter)}</i></div>`:''}<div class="small muted" style="margin-bottom:8px">Sample values for Meta: ${esc(sampleParams(k).map((v,i)=>`{{${i+1}}} ${v}`).join(' · '))}</div><button class="btn sm" data-act="waCopyTpl" data-k="${k}">Copy text</button></div>`).join('')}</div></div>`;
 };
-function sampleParams(k){const s=S();if(k==='payment')return [s.shopName,'TSh 15,000','M-Pesa','FT0427','Asha Mwinyi','Rebecca John','17:24'];if(k==='daily')return [s.shopName,'17 Nov','24','61','18','TSh 412,000','Cash 250,000 · M-Pesa 162,000','TSh 35,000','closed, balanced'];if(k==='receipt')return ['Asha',s.shopName,coShort()+'0427','TSh 8,000','20 Nov',(siteUrl()||'https://ft-bridge.onrender.com')+'/o/k3J9xQ2mP7aWr5Tz'];if(k==='ready')return ['Asha',s.shopName,'FT0427','TSh 8,000'];return ['Asha',s.shopName,'FT0427','20 Nov','TSh 8,000']}
+function sampleParams(k){const s=S();if(k==='payment')return [s.shopName,'TSh 15,000','M-Pesa','FT0427','Asha Mwinyi','Rebecca John','17:24'];if(k==='daily')return [s.shopName,'17 Nov','24','61','18','TSh 412,000','Cash 250,000 · M-Pesa 162,000','TSh 35,000','closed, balanced'];if(k==='receipt')return [s.shopName,coShort()+'0427'];if(k==='ready')return ['Asha',s.shopName,'FT0427','TSh 8,000'];return ['Asha',s.shopName,'FT0427','20 Nov','TSh 8,000']}
 IN.wa=e=>{waDraft[e.dataset.k]=e.type==='checkbox'?e.checked:e.value.trim();if(['waFooter','waLang','payWa','alertsLink','waQr'].includes(e.dataset.k)){$('#formRoot').remove();render()}};
 ONCHANGE.add('wa');
 ACT.waPvTab=a=>{pvKind=a.dataset.k;$('#formRoot').remove();render()};
