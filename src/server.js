@@ -98,6 +98,9 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 /* the app page, already in the right company's name, logo and colours (for home-screen installs and link previews) */
 function serveIndex(res, co) {
   let html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+  // Meta business verification: FB_DOMAIN_VERIFICATION=<code Meta shows> adds their meta tag to the home page
+  const fbv = String(env.FB_DOMAIN_VERIFICATION || '').replace(/.*content=["']?([A-Za-z0-9]+).*/s, '$1').replace(/[^A-Za-z0-9]/g, '');
+  if (fbv) html = html.replace('<head>', `<head>\n<meta name="facebook-domain-verification" content="${fbv}" />`);
   if (co && co.id !== 'ft') {
     const t = co.theme;
     html = html.replace(/<title>[^<]*<\/title>/, `<title>${co.name}</title>`)
