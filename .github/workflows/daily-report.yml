@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        site: ['https://fasttechnology.onrender.com', 'https://hightechnology.onrender.com']
+        site: ['https://fast-technology-8z1g.onrender.com', 'https://hightechnology.onrender.com']
     steps:
       - name: Wake the app and send the report
         run: |
