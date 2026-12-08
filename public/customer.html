@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en" data-co="%CO%">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>%NAME%</title>
+<meta name="theme-color" content="%NAV%">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="%BRAND%">
+<meta property="og:title" content="%NAME% — My orders">
+<link rel="manifest" href="%BASE%/c/manifest.webmanifest">
+<link rel="icon" href="%ICON%">
+<link rel="apple-touch-icon" href="%ICON%">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/customer.css">
+<script>window.FT_C = { co: '%CO%', base: '%BASE%' };</script>
+<script src="/config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+</head>
+<body>
+<div id="app"><div class="c-wait"><span class="c-spin"></span></div></div>
+<div id="sheet" class="c-sheet" hidden><div class="c-sheet-bg" data-close></div><div class="c-sheet-box" id="sheetBox"></div></div>
+<div id="ctoast" class="c-toast" hidden></div>
+<script src="/js/customer.js"></script>
+</body>
+</html>

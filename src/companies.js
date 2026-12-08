@@ -12,12 +12,12 @@ import { DocStore } from './db.js';
 
 export const ALL_COMPANIES = [
   {
-    id: 'ft', short: 'FT', name: 'Fast Technology Dry Cleaner', brand: 'Fast Technology', tagline: '', prefix: '', alerts: 'FT Alerts', logo: '', logoFull: '', icon: '',
+    id: 'ft', short: 'FT', name: 'Fast Technology Dry Cleaner', brand: 'Fast Technology', tagline: '', prefix: '', alerts: 'FT Alerts', logo: '', logoFull: '', icon: '', appIcon: '/brand/ft-icon-1024.png',
     theme: { nav: '#0e0e0e', accent: '#c9a227', accentLt: '#e6c65c', accentDk: '#b8921f', gold: '#d4af37', soft: '#f8f0d8', link: '#8a6a12', ink: '#111111', bg: '#f7f6f2', line: '#e8e4da' }
   },
   {
     id: 'ht', short: 'HT', name: 'High Technology Laundry & Dry Cleaners', brand: 'High Technology', tagline: 'Your clothes, Our Care.', prefix: 'ht__', alerts: 'HT Alerts',
-    logo: '/brand/ht-mark.png', logoFull: '/brand/ht-logo.png', icon: '/brand/ht-icon.png',
+    logo: '/brand/ht-mark.png', logoFull: '/brand/ht-logo.png', icon: '/brand/ht-icon.png', appIcon: '/brand/ht-icon-1024.png',
     // colours taken from the logo: blue #0368BA, orange #EE7C23
     theme: { nav: '#02508f', nav2: '#0368ba', nav3: '#1c7fd0', accent: '#ee7c23', accentLt: '#ff9d4d', accentDk: '#c9620f', gold: '#ffa65c', soft: '#fff1e5', link: '#0368ba', ink: '#ffffff', bg: '#f3f7fc', line: '#dde7f3' }
   }
@@ -28,7 +28,7 @@ if (process.env.ONLY_COMPANY && !ONLY.length) console.error(`ONLY_COMPANY="${pro
 export const COMPANIES = ONLY.length ? ALL_COMPANIES.filter((c) => ONLY.includes(c.id)) : ALL_COMPANIES;
 export const SINGLE = COMPANIES.length === 1;
 export const byId = (id) => COMPANIES.find((c) => c.id === id) || null;
-export const publicInfo = (c) => ({ id: c.id, short: c.short, name: c.name, brand: c.brand, tagline: c.tagline, logo: c.logo, logoFull: c.logoFull, icon: c.icon, theme: c.theme });
+export const publicInfo = (c) => ({ id: c.id, short: c.short, name: c.name, brand: c.brand, tagline: c.tagline, logo: c.logo, logoFull: c.logoFull, icon: c.icon, appIcon: c.appIcon, theme: c.theme });
 
 /** Settings for one company: its own values where given, otherwise the shared ones. */
 export function envFor(env, c) {

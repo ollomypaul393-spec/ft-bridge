@@ -19,6 +19,7 @@ import { buildDailyReport, dayStr, localHM } from './report.js';
 import { nextTicket, pubIndex, validPub, orderPage } from './orderpage.js';
 import { qrPng, qrSvg } from './qr.js';
 import { legalPage } from './legal.js';
+import { customerRoutes } from './customer.js';
 import { openSession, checkSession, revokeSessions, pruneSessions, ipAllowed, noteIpTry, pinState, pinFailed, pinOk, withinHours, logEvent, listEvents, describeChange, forRole, deviceName, clientIp, pinHash, PIN_MAX_TRIES } from './security.js';
 
 const env = process.env;
@@ -78,6 +79,7 @@ function who(req, url) {
   const sess = checkSession(docs, p.sid);
   if (!sess) return null;
   let user, mine;
+  if (p.kind === 'customer') return { user: { id: p.uid }, mine: [], co: null, role: null, sid: p.sid, kind: 'customer' }; // customer passes only work in /api/c/*
   if (p.kind === 'staff') {
     // worker pass: one company, one staff member, role is ALWAYS 'staff' — never admin
     const c = byId(p.co); const st = c && scopes.get(c.id).get('staff', p.staffId);
@@ -212,6 +214,17 @@ async function runDailyAll() {
 setInterval(() => { if (!dbError) docs.pruneBlobs(120 * 864e5).catch(() => {}); }, 6 * 3600e3).unref(); // receipt pictures kept 4 months
 setInterval(() => { if (!dbError) runDailyAll().then((r) => { for (const [k, v] of Object.entries(r.companies)) if (v.sent) console.log('Daily report sent', k, v.sent); }); }, 60000).unref();
 
+/* ---------------- customer app ---------------- */
+const custHandle = customerRoutes({ env, docs, scopes, COMPANIES, byId, domainCo: (h) => domainCo(h), SINGLE, ENV, send, readJson, verifyGoogle, makeToken, readToken, openSession, checkSession, revokeSessions, logEvent, notifyAll, pubIdx: { get: (id) => pubIdx.get(id) }, deviceName, clientIp, publicInfo });
+function serveCustomer(res, co) {
+  let html = fs.readFileSync(path.join(PUBLIC, 'customer.html'), 'utf8');
+  const t = co.theme;
+  html = html.split('%NAME%').join(co.name).split('%BRAND%').join(co.brand || co.name).split('%CO%').join(co.id).split('%NAV%').join(t.nav)
+    .split('%ICON%').join(co.appIcon).split('%BASE%').join(SINGLE ? '' : '/' + co.id);
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin' });
+  res.end(html);
+}
+
 /* ---------------- routes ---------------- */
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -273,8 +286,21 @@ export const server = http.createServer(async (req, res) => {
       const link = `${siteFor(co, req)}/o/${o.pub}`;
       if (qm[1] === 'qr' && qm[3] === '.png') { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=604800' }); return res.end(qrPng(link)); }
       if (qm[1] === 'qr') return send(res, 200, qrSvg(link), { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=604800' });
-      if (!qm[3]) return send(res, 200, brandify(orderPage(o, { shopName: co.name, ...(scopes.get(co.id).get('settings', 'shop') || {}) }, { qrSrc: `/qr/${o.pub}.svg`, tagline: co.tagline, appPath: SINGLE ? '/' : '/' + co.id }), co), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
+      if (!qm[3]) return send(res, 200, brandify(orderPage(o, { shopName: co.name, ...(scopes.get(co.id).get('settings', 'shop') || {}) }, { qrSrc: `/qr/${o.pub}.svg`, tagline: co.tagline, appPath: SINGLE ? '/' : '/' + co.id, custPath: (SINGLE ? '' : '/' + co.id) + '/c' }), co), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
       return send(res, 404, 'Not found');
+    }
+
+    // customer app: /c (one shop per address) or /ft/c, /ht/c
+    const cm = /^\/(?:(ft|ht)\/)?c(?:\/(manifest\.webmanifest))?\/?$/.exec(p);
+    if (cm && req.method === 'GET') {
+      const co = (cm[1] && byId(cm[1])) || byId(String(url.searchParams.get('co') || '')) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
+      if (!co) return send(res, 302, '', { location: '/' + COMPANIES[0].id + '/c' });
+      if (cm[2]) { const base = (SINGLE ? '' : '/' + co.id) + '/c'; return send(res, 200, { name: co.name, short_name: co.brand || co.name, start_url: base, scope: base, display: 'standalone', background_color: co.theme.nav, theme_color: co.theme.nav, icons: [{ src: co.appIcon, sizes: '1024x1024', type: 'image/png', purpose: 'any' }] }, { 'content-type': 'application/manifest+json' }); }
+      return serveCustomer(res, co);
+    }
+    if (p.startsWith('/api/c/') || p.startsWith('/pay/')) {
+      if (dbError) return send(res, 503, { error: 'The shop server is starting — please try again in a moment.' });
+      if (await custHandle(req, res, url, p)) return;
     }
 
     // each company's own link: /ht and /ft open that shop directly
