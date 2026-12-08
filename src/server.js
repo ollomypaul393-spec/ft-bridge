@@ -300,10 +300,23 @@ export const server = http.createServer(async (req, res) => {
     }
 
     // customer app: /c (one shop per address) or /ft/c, /ht/c
-    const cm = /^\/(?:(ft|ht)\/)?c(?:\/(manifest\.webmanifest))?\/?$/.exec(p);
+    const cm = /^\/(?:(ft|ht)\/)?c(?:\/(manifest\.webmanifest|sw\.js))?\/?$/.exec(p);
     if (cm && req.method === 'GET') {
       const co = (cm[1] && byId(cm[1])) || byId(String(url.searchParams.get('co') || '')) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
       if (!co) return send(res, 302, '', { location: '/' + COMPANIES[0].id + '/c' });
+      if (cm[2] === 'sw.js') { // customer notifications ("your clothes are ready")
+        const base = (SINGLE ? '' : '/' + co.id) + '/c';
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache', 'service-worker-allowed': base + '/' });
+        return res.end(`self.addEventListener('install',e=>self.skipWaiting());
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch',()=>{});
+self.addEventListener('push',e=>{let d={};try{d=e.data?e.data.json():{}}catch(x){d={title:${JSON.stringify(co.brand || co.name)},body:e.data?e.data.text():''}}
+  e.waitUntil(self.registration.showNotification(d.title||${JSON.stringify(co.brand || co.name)},{body:d.body||'',icon:${JSON.stringify(co.appIcon)},badge:${JSON.stringify(co.appIcon)},tag:d.tag||undefined,renotify:!!d.tag,vibrate:[120,60,120],data:{url:d.url||'${base}'}}));
+});
+self.addEventListener('notificationclick',e=>{e.notification.close();const url=(e.notification.data&&e.notification.data.url)||'${base}';
+  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if(c.url.includes('${base}')&&'focus' in c){c.navigate&&c.navigate(url);return c.focus()}}return self.clients.openWindow(url)}));
+});`);
+      }
       if (cm[2]) { const base = (SINGLE ? '' : '/' + co.id) + '/c'; return send(res, 200, { name: co.name, short_name: co.brand || co.name, start_url: base, scope: base, display: 'standalone', background_color: co.theme.nav, theme_color: co.theme.nav, icons: [{ src: co.appIcon, sizes: '1024x1024', type: 'image/png', purpose: 'any' }] }, { 'content-type': 'application/manifest+json' }); }
       return serveCustomer(res, co);
     }
@@ -420,6 +433,8 @@ export const server = http.createServer(async (req, res) => {
           await D.put(coll, id, data); }
         else if (req.method === 'DELETE') await D.del(coll, id);
         else return send(res, 405, { error: 'Method not allowed' });
+        if (coll === 'orders') custHandle.orderChanged(co, before, data);
+        if (coll === 'deliveries') custHandle.deliveryChanged(co, before, data);
         const ch = describeChange(coll, before, data);
         if (ch) logEvent(D, { type: 'activity', who: user.name || user.email, role, ...ch, coll, docId: id }).catch(() => {});
         if (coll === 'staff' && before && data && (data.locked || data.active === false || data.pinHash !== before.pinHash || data.admin !== before.admin))

@@ -87,6 +87,7 @@ MODALS.promo=id=>{
   <div class="grid g3" style="gap:10px"><label class="f">Type<select id="prType">${opts([['pct','% off'],['amt','Fixed amount off']],p.type)}</select></label><label class="f">Value<input type="number" min="0" id="prVal" value="${+p.value||''}"></label><label class="f">Minimum order<input type="number" min="0" id="prMin" value="${+p.minSpend||''}" placeholder="none"></label></div>
   <div class="grid g3" style="gap:10px"><label class="f">Starts<input type="date" id="prStart" value="${esc(p.starts||'')}"></label><label class="f">Ends<input type="date" id="prEnd" value="${esc(p.expires||'')}"></label><label class="f">Max uses<input type="number" min="0" id="prMax" value="${+p.maxUses||''}" placeholder="unlimited"></label></div>
   <label class="check"><input type="checkbox" id="prActive" ${p.active!==false?'checked':''}>Active</label>
+  <label class="check"><input type="checkbox" id="prShow" ${!p.hideInApp?'checked':''}>Show this offer in the customer app</label>
   <div class="spread"><button class="btn primary" data-act="promoSave">Save</button>${id?'<button class="btn sm danger" data-act="promoDel">Delete</button>':''}</div>`;
 };
 Object.assign(ACT,{
@@ -96,7 +97,7 @@ Object.assign(ACT,{
     if(!code||!val){toast('Enter a code and a value');return}
     if(state.promos.some(p=>p.code===code&&p.id!==id)){toast('That code already exists');return}
     const base=id?state.promos.find(x=>x.id===id):{id:uid(),createdAt:Date.now()};a.disabled=true;
-    try{await put('promos',{...base,code,description:$('#prDesc').value.trim(),type:$('#prType').value,value:val,minSpend:Math.max(0,+$('#prMin').value||0),starts:$('#prStart').value,expires:$('#prEnd').value,maxUses:Math.max(0,+$('#prMax').value||0),active:$('#prActive').checked});closeModal();toast('Promo saved')}catch(e){a.disabled=false}},
+    try{await put('promos',{...base,code,description:$('#prDesc').value.trim(),type:$('#prType').value,value:val,minSpend:Math.max(0,+$('#prMin').value||0),starts:$('#prStart').value,expires:$('#prEnd').value,maxUses:Math.max(0,+$('#prMax').value||0),active:$('#prActive').checked,hideInApp:!$('#prShow').checked});closeModal();toast('Promo saved')}catch(e){a.disabled=false}},
   promoDel:async a=>{if(!arm(a,'Delete?'))return;try{await del('promos',modal.id);closeModal();toast('Deleted')}catch(e){}}
 });
 

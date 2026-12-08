@@ -8,9 +8,22 @@
  */
 import { orderTotals } from './orderpage.js';
 import { sameEmail } from './auth.js';
+import { sendPush } from './push.js';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { PROVIDERS, methodFor, localPhone, payConfig, startMobilePayment, paymentStatus, newPayRef, readWebhook } from './payments.js';
 
 const normPhone = (p) => localPhone(p).slice(-9);
+/* the same starting price list the shop app uses until the owner saves their own */
+let DEFAULT_PRICES = [];
+try {
+  const src = fs.readFileSync(new URL('../public/js/core.js', import.meta.url), 'utf8');
+  const i = src.indexOf('priceList:['); let depth = 0, j = i + 'priceList:'.length;
+  for (; j < src.length; j++) { if (src[j] === '[') depth++; else if (src[j] === ']' && --depth === 0) break; }
+  DEFAULT_PRICES = Function('return ' + src.slice(i + 'priceList:'.length, j + 1))();
+} catch (e) { DEFAULT_PRICES = []; }
+const ymd = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Dar_es_Salaam' }).format(d);
+const clean = (v, n = 200) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const mask = (p) => { const l = localPhone(p); return l.length >= 7 ? l.slice(0, 4) + '•••' + l.slice(-3) : ''; };
 
 export function customerRoutes(d) {
@@ -43,7 +56,8 @@ export function customerRoutes(d) {
       id: o.id, ticket: o.ticket, status: o.status, statusAt: o.statusAt || {}, dueDate: o.dueDate || '', createdAt: o.createdAt || 0, pub: o.pub || '', express: !!o.express, branch: b ? b.name : '',
       items: (o.items || []).map((i) => ({ garment: i.garment, qty: i.qty, service: i.service, price: i.price })),
       total: t.total, paid: t.paid, bal: o.accountId ? 0 : Math.max(0, t.bal), onAccount: !!o.accountId,
-      payments: (o.payments || []).map((p) => ({ amount: p.amount, method: p.method, at: p.at }))
+      payments: (o.payments || []).map((p) => ({ amount: p.amount, method: p.method, at: p.at })),
+      rating: o.rating ? { stars: o.rating.stars, comment: o.rating.comment || '' } : null
     };
   }
   async function linkTo(w, o) {
@@ -85,7 +99,43 @@ export function customerRoutes(d) {
     } finally { settling.delete(ref); }
   }
 
-  return async function handle(req, res, url, p) {
+  /* ---- notifications to customers' phones ---- */
+  const vapid = (E) => ({ publicKey: E.VAPID_PUBLIC_KEY, privateKey: E.VAPID_PRIVATE_KEY, subject: E.VAPID_SUBJECT || (E.MAIL_FROM ? 'mailto:' + E.MAIL_FROM : 'mailto:admin@example.com') });
+  async function pushCustomer(co, uid, payload) {
+    const E = ENV.get(co.id); if (!uid || !E.VAPID_PUBLIC_KEY || !E.VAPID_PRIVATE_KEY) return 0;
+    const D = scopes.get(co.id); let n = 0;
+    for (const d of D.list('_cpush').filter((x) => x.uid === uid)) {
+      try { const r = await sendPush(d.sub, payload, vapid(E)); if (r.ok) n++; else if (r.gone) await D.del('_cpush', d.id); } catch (e) { /* phone offline */ }
+    }
+    return n;
+  }
+  const base = (co) => (SINGLE ? '' : '/' + co.id) + '/c';
+  /** Called by the server after staff change an order: tells the customer when their clothes move along. */
+  async function orderChanged(co, before, after) {
+    if (!after || !after.customerId) return;
+    const was = before ? before.status : '', now = after.status;
+    if (was === now) return;
+    const c = scopes.get(co.id).get('customers', after.customerId); if (!c || !c.gid) return;
+    const sw = c.lang === 'sw';
+    const msg = {
+      received: sw ? [`Tumepokea nguo zako 🧺`, `Tiketi ${after.ticket} · tayari ${after.dueDate || ''}`] : [`We've got your clothes 🧺`, `Ticket ${after.ticket} · ready by ${after.dueDate || 'soon'}`],
+      processing: sw ? [`Nguo zako zinasafishwa 🫧`, `Tiketi ${after.ticket}`] : [`Your clothes are being cleaned 🫧`, `Ticket ${after.ticket}`],
+      ready: sw ? [`Nguo zako ziko tayari! 🎉`, `Tiketi ${after.ticket} — karibu uchukue`] : [`Your clothes are ready! 🎉`, `Ticket ${after.ticket} — come and pick up`],
+      collected: sw ? [`Asante kwa kuja 🙏`, `Tiketi ${after.ticket} imechukuliwa. Tupe maoni yako`] : [`Thank you for coming 🙏`, `Ticket ${after.ticket} collected. Tell us how we did`]
+    }[now];
+    if (!msg) return;
+    await pushCustomer(co, c.gid, { title: msg[0], body: msg[1], url: base(co) + '#orders', tag: 'o-' + (after.ticket || '') });
+  }
+  async function deliveryChanged(co, before, after) {
+    if (!after || !after.fromApp || !after.customerId) return;
+    const c = scopes.get(co.id).get('customers', after.customerId); if (!c || !c.gid) return; const sw = c.lang === 'sw';
+    let m = null;
+    if (after.status === 'done' && (!before || before.status !== 'done')) m = after.type === 'pickup' ? (sw ? ['Tumechukua nguo zako 🛵', 'Tutakujulisha zikiwa tayari'] : ['We picked up your clothes 🛵', "We'll tell you when they're ready"]) : (sw ? ['Nguo zako zimefika 🎁', 'Asante kwa kutuchagua'] : ['Your clothes were delivered 🎁', 'Thank you for choosing us']);
+    else if (before && after.status !== 'done' && (before.date !== after.date || before.time !== after.time || (!before.confirmed && after.confirmed))) m = sw ? ['Ombi lako limethibitishwa ✅', `${after.date} ${after.time || ''}`] : ['Your request is confirmed ✅', `${after.date} ${after.time || ''}`];
+    if (m) await pushCustomer(co, c.gid, { title: m[0], body: m[1], url: base(co) + '#home', tag: 'd-' + after.date });
+  }
+
+  const handle = async function handle(req, res, url, p) {
     if (!(p.startsWith('/api/c/') || p.startsWith('/pay/'))) return false;
 
     // Snippe tells us a payment changed — we then ask Snippe itself for the real status
@@ -127,7 +177,15 @@ export function customerRoutes(d) {
       send(res, 200, {
         company: publicInfo(w.co), account: w.user,
         customer: w.cust ? { id: w.cust.id, name: w.cust.name, phone: mask(w.cust.phone), points: points(w.D, w.cust.id), rawPhone: localPhone(w.cust.phone) } : null,
-        shop: { name: s.shopName || w.co.name, phone: s.phone || '', address: s.address || '', methods: s.methods || [], lipa: s.lipa || s.lipaNumbers || '' },
+        shop: { name: s.shopName || w.co.name, phone: s.phone || '', address: s.address || '', methods: s.methods || [], lipa: s.lipa || s.lipaNumbers || '', hours: s.hours || '', turnaround: +s.turnaround || 3, expressPct: s.expressPct ?? 50, stages: !!s.trackStages,
+          branches: (s.branches || []).map((b) => ({ name: b.name, city: b.city || '', phone: b.phone || '' })) },
+        prices: ((s.priceList && s.priceList.length) ? s.priceList : DEFAULT_PRICES).map((x) => ({ cat: x.cat || 'Other', name: x.name, prices: x.prices || {} })),
+        offers: w.D.list('promos').filter((x) => x.active !== false && !x.hideInApp && (!x.expires || x.expires >= ymd()) && (!x.starts || x.starts <= ymd())).map((x) => ({ code: x.code, description: x.description || '', type: x.type, value: +x.value || 0, minSpend: +x.minSpend || 0, expires: x.expires || '' })),
+        loyalty: (() => { const L = { enabled: true, spendPerPoint: 1000, pointValue: 20, minRedeem: 100, ...(s.loyalty || {}) }; return L.enabled ? { spendPerPoint: +L.spendPerPoint, pointValue: +L.pointValue, minRedeem: +L.minRedeem } : null; })(),
+        profile: w.cust ? { name: w.cust.name || '', address: w.cust.address || '', birthday: w.cust.birthday || '', lang: w.cust.lang || '' } : null,
+        pickups: w.cust ? w.D.list('deliveries').filter((x) => x.customerId === w.cust.id && x.status !== 'cancelled' && (x.status !== 'done' || Date.now() - (x.doneAt || 0) < 3 * 86400e3)).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))).slice(0, 20).map((x) => ({ id: x.id, type: x.type, date: x.date, time: x.time || '', address: x.address || '', status: x.status, confirmed: !!x.confirmed || !x.fromApp, ticket: x.ticket || '', notes: x.notes || '' })) : [],
+        push: ENV.get(w.co.id).VAPID_PUBLIC_KEY || '',
+        app: { android: `/apk/${w.co.id === 'ht' ? 'high' : 'fast'}-technology.apk` },
         pay: { enabled: pc.enabled && !!env.PAY_CALLBACK_KEY, test: pc.test, providers: PROVIDERS.map((x) => x.label) }
       }); return true;
     }
@@ -149,7 +207,63 @@ export function customerRoutes(d) {
       send(res, r.error ? 409 : 200, r); return true;
     }
 
+    if (p === '/api/c/push' && req.method === 'POST') {
+      const b = await readJson(req); const sub = b.subscription;
+      if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) { send(res, 400, { error: 'Bad subscription' }); return true; }
+      const id = crypto.createHash('sha256').update(sub.endpoint).digest('hex').slice(0, 32);
+      if (b.off) await w.D.del('_cpush', id); else await w.D.put('_cpush', id, { uid: w.uid, sub: { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } }, at: Date.now(), device: deviceName(req.headers['user-agent']) });
+      send(res, 200, { ok: true }); return true;
+    }
+
     if (!w.cust) { send(res, 403, { error: 'not_linked' }); return true; }
+
+    if (p === '/api/c/profile' && req.method === 'POST') {
+      const b = await readJson(req); const c = w.D.get('customers', w.cust.id);
+      const next = { ...c };
+      if (b.name !== undefined && clean(b.name, 60).length >= 2) next.name = clean(b.name, 60);
+      if (b.address !== undefined) next.address = clean(b.address, 200);
+      if (b.birthday !== undefined) next.birthday = /^\d{2}-\d{2}$|^\d{4}-\d{2}-\d{2}$/.test(String(b.birthday)) ? String(b.birthday) : '';
+      if (b.lang !== undefined) next.lang = b.lang === 'sw' ? 'sw' : 'en';
+      await w.D.put('customers', w.cust.id, next); send(res, 200, { ok: true }); return true;
+    }
+
+    if (p === '/api/c/pickup' && req.method === 'POST') {
+      const b = await readJson(req);
+      const type = b.type === 'delivery' ? 'delivery' : 'pickup';
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date)) && b.date >= ymd() ? String(b.date) : '';
+      if (!date) { send(res, 400, { error: 'Choose a day (today or later)' }); return true; }
+      const address = clean(b.address, 200); if (address.length < 4) { send(res, 400, { error: 'Write your address or a landmark' }); return true; }
+      const open = w.D.list('deliveries').filter((x) => x.customerId === w.cust.id && x.fromApp && x.status !== 'done' && x.status !== 'cancelled');
+      if (open.length >= 5) { send(res, 429, { error: 'You already have 5 requests waiting. Please wait for the shop.' }); return true; }
+      let o = null; if (b.orderId) { o = w.D.get('orders', String(b.orderId)); if (!o || o.customerId !== w.cust.id) o = null; }
+      const id = 'app' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+      const lat = +b.lat, lng = +b.lng; const geo = isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat || lng) ? { lat: +lat.toFixed(6), lng: +lng.toFixed(6) } : null;
+      const rec = { type, date, time: /^\d{2}:\d{2}$/.test(String(b.time)) ? String(b.time) : '', name: w.cust.name || w.user.name, phone: w.cust.phone || '', address: address + (geo ? ` (map: https://maps.google.com/?q=${geo.lat},${geo.lng})` : ''), notes: clean(b.notes, 300), driver: '', status: 'scheduled', fromApp: true, confirmed: false, customerId: w.cust.id, orderId: o ? String(b.orderId) : '', ticket: o ? o.ticket : '', branchId: (o && o.branchId) || '', createdAt: Date.now(), geo };
+      await w.D.put('deliveries', id, rec);
+      if (!w.cust.address) { const c = w.D.get('customers', w.cust.id); await w.D.put('customers', w.cust.id, { ...c, address }); }
+      await logEvent(w.D, { type: 'activity', who: rec.name + ' (customer app)', role: 'customer', action: 'requested', what: `${type === 'pickup' ? 'pickup' : 'delivery'} on ${date} ${rec.time} at ${address}`, coll: 'deliveries', docId: id });
+      try { await notifyAll(ENV.get(w.co.id), { title: type === 'pickup' ? '🛵 New pickup request' : '🎁 New delivery request', body: `${rec.name} · ${date} ${rec.time || 'any time'}\n${address}${rec.ticket ? '\nTicket ' + rec.ticket : ''}`, tag: 'req-' + id, urgent: true }); } catch (e) { /* no devices */ }
+      send(res, 200, { ok: true, id }); return true;
+    }
+    if (p === '/api/c/pickup/cancel' && req.method === 'POST') {
+      const b = await readJson(req); const d = w.D.get('deliveries', String(b.id || ''));
+      if (!d || d.customerId !== w.cust.id || !d.fromApp) { send(res, 404, { error: 'Not found' }); return true; }
+      if (d.status === 'done') { send(res, 400, { error: 'This one is already done.' }); return true; }
+      await w.D.put('deliveries', String(b.id), { ...d, status: 'cancelled', cancelledAt: Date.now(), cancelledBy: 'customer' });
+      try { await notifyAll(ENV.get(w.co.id), { title: '❌ Request cancelled', body: `${d.name} cancelled the ${d.type} on ${d.date}`, tag: 'req-' + b.id }); } catch (e) { /* no devices */ }
+      send(res, 200, { ok: true }); return true;
+    }
+    if (p === '/api/c/rate' && req.method === 'POST') {
+      const b = await readJson(req); const o = w.D.get('orders', String(b.orderId || ''));
+      if (!o || o.customerId !== w.cust.id) { send(res, 404, { error: 'Order not found' }); return true; }
+      const stars = Math.round(+b.stars); if (!(stars >= 1 && stars <= 5)) { send(res, 400, { error: 'Choose 1 to 5 stars' }); return true; }
+      if (o.rating) { send(res, 400, { error: 'You already rated this order. Thank you!' }); return true; }
+      const rating = { stars, comment: clean(b.comment, 500), at: Date.now() };
+      await w.D.put('orders', String(b.orderId), { ...o, rating });
+      await logEvent(w.D, { type: 'activity', who: (o.customerName || 'Customer') + ' (customer app)', role: 'customer', action: 'rated', what: `${o.ticket}: ${'★'.repeat(stars)}${rating.comment ? ' — ' + rating.comment : ''}`, coll: 'orders', docId: String(b.orderId) });
+      try { await notifyAll(ENV.get(w.co.id), { title: `${'⭐'.repeat(stars)} ${o.customerName || 'Customer'}`, body: `${o.ticket}${rating.comment ? ': ' + rating.comment : ''}`, tag: 'rate-' + b.orderId, urgent: stars <= 2 }); } catch (e) { /* no devices */ }
+      send(res, 200, { ok: true }); return true;
+    }
 
     if (p === '/api/c/orders') {
       const list = w.D.list('orders').filter((o) => o.customerId === w.cust.id && o.status !== 'draft').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 100);
@@ -188,4 +302,7 @@ export function customerRoutes(d) {
 
     send(res, 404, { error: 'Not found' }); return true;
   };
+  handle.orderChanged = (co, b, a) => orderChanged(co, b, a).catch(() => {});
+  handle.deliveryChanged = (co, b, a) => deliveryChanged(co, b, a).catch(() => {});
+  return handle;
 }
