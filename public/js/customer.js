@@ -194,7 +194,6 @@
 
   /* ---------- pay with mobile money ---------- */
   let payPoll = null;
-  const guess = (p) => { const d = String(p || '').replace(/\D/g, '').replace(/^255/, '0'); const pre = d.slice(0, 3); return ['074', '075', '076'].includes(pre) ? 'Mpesa' : ['065', '067', '071', '077'].includes(pre) ? 'Tigo' : ['068', '069', '078'].includes(pre) ? 'Airtel' : ['061', '062'].includes(pre) ? 'Halopesa' : ''; };
   function paySheet(id) {
     const o = orders.find((x) => x.id === id); if (!o || !o.bal) return;
     const pay = me.pay || {};
@@ -211,13 +210,12 @@
       <p class="c-muted">For ticket <b>${esc(o.ticket)}</b>. You will get a prompt on your phone — enter your mobile money PIN to approve.</p>
       ${pay.test ? '<p class="c-err">Test mode — no real money moves.</p>' : ''}
       <label class="c-f">Mobile money number<input id="payPhone" type="tel" inputmode="tel" value="${esc(phone)}" placeholder="07XX XXX XXX"></label>
-      <label class="c-f">Network<select id="payNet">${(pay.providers || []).map((p) => `<option value="${esc(p.id)}" ${guess(phone) === p.id ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>
+      <p class="c-small">${esc((pay.providers || []).join(' · '))}</p>
       <button class="c-btn big" id="payGo">Pay ${money(o.bal)}</button><p class="c-small" id="payMsg"></p>`);
-    $('#payPhone').oninput = (e) => { const g = guess(e.target.value); if (g) $('#payNet').value = g; };
     $('#payGo').onclick = async () => {
       const btn = $('#payGo'); btn.disabled = true; const msg = (t) => ($('#payMsg').innerHTML = t);
       try {
-        const r = await api('/api/c/pay', { method: 'POST', body: JSON.stringify({ orderId: o.id, phone: $('#payPhone').value, provider: $('#payNet').value }) });
+        const r = await api('/api/c/pay', { method: 'POST', body: JSON.stringify({ orderId: o.id, phone: $('#payPhone').value }) });
         sheet(`<div class="c-paywait"><span class="c-spin big"></span><h3>Check your phone</h3><p class="c-muted">Enter your PIN to pay <b>${money(r.amount)}</b> for ${esc(o.ticket)}.</p><p class="c-small" id="pwMsg">Waiting for confirmation…</p><button class="c-btn ghost" data-close>Close</button></div>`);
         let n = 0; clearInterval(payPoll);
         payPoll = setInterval(async () => {

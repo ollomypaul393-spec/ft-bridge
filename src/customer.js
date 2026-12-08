@@ -8,13 +8,13 @@
  */
 import { orderTotals } from './orderpage.js';
 import { sameEmail } from './auth.js';
-import { PROVIDERS, guessProvider, localPhone, azamConfig, startMobilePayment, newPayRef, readCallback } from './payments.js';
+import { PROVIDERS, methodFor, localPhone, payConfig, startMobilePayment, paymentStatus, newPayRef, readWebhook } from './payments.js';
 
 const normPhone = (p) => localPhone(p).slice(-9);
 const mask = (p) => { const l = localPhone(p); return l.length >= 7 ? l.slice(0, 4) + '•••' + l.slice(-3) : ''; };
 
 export function customerRoutes(d) {
-  const { env, docs, scopes, COMPANIES, byId, domainCo, SINGLE, ENV, send, readJson, verifyGoogle, makeToken, readToken, openSession, checkSession, revokeSessions, logEvent, notifyAll, pubIdx, deviceName, clientIp, publicInfo } = d;
+  const { env, docs, scopes, COMPANIES, byId, domainCo, SINGLE, ENV, send, readJson, verifyGoogle, makeToken, readToken, openSession, checkSession, revokeSessions, logEvent, notifyAll, pubIdx, deviceName, clientIp, publicInfo, siteFor } = d;
   const linkTries = new Map();
 
   function pickCo(req, url, b) {
@@ -60,31 +60,45 @@ export function customerRoutes(d) {
     return { ok: true };
   }
 
+  /** Checks one payment with Snippe and, if it is completed, adds it to the order (only once). */
+  const settling = new Set();
+  async function settle(co, ref) {
+    const D = scopes.get(co.id), E = ENV.get(co.id);
+    let pr = D.get('_payreq', ref); if (!pr) return 'unknown';
+    if (pr.status !== 'pending' || !pr.reference) return pr.status;
+    if (settling.has(ref)) return 'pending'; settling.add(ref);
+    try {
+      const st = await paymentStatus(E, co, pr.reference);
+      pr = D.get('_payreq', ref); if (pr.status !== 'pending') return pr.status;
+      if (st.status === 'pending') return 'pending';
+      if (st.status !== 'completed') { await D.put('_payreq', ref, { ...pr, status: 'failed', doneAt: Date.now(), note: st.status }); return 'failed'; }
+      if (st.amount && st.amount < pr.amount) { await D.put('_payreq', ref, { ...pr, status: 'short', doneAt: Date.now(), got: st.amount }); return 'short'; }
+      await D.put('_payreq', ref, { ...pr, status: 'paid', doneAt: Date.now() });
+      const o = D.get('orders', pr.orderId);
+      if (o) {
+        const pay = { amount: pr.amount, method: methodFor(pr.phone), at: Date.now(), by: 'Customer app', ref: pr.reference, phone: pr.phone, alert: { st: 'sent', at: Date.now() } };
+        await D.put('orders', pr.orderId, { ...o, payments: [...(o.payments || []), pay] });
+        await logEvent(D, { type: 'activity', who: (o.customerName || 'Customer') + ' (customer app)', role: 'customer', action: 'paid', what: `${pr.amount} on ${o.ticket} with ${pay.method} (Snippe ${pr.reference})`, coll: 'orders', docId: pr.orderId });
+        try { await notifyAll(E, { title: `💳 TSh ${pr.amount.toLocaleString('en-US')} · ${pay.method}`, body: `${o.ticket} · ${o.customerName || ''}\nPaid in the customer app`, tag: 'pay-' + ref }); } catch (e) { /* no devices */ }
+      }
+      return 'paid';
+    } finally { settling.delete(ref); }
+  }
+
   return async function handle(req, res, url, p) {
     if (!(p.startsWith('/api/c/') || p.startsWith('/pay/'))) return false;
 
-    // AzamPay tells us the result of a payment
-    const cb = /^\/pay\/azampay\/([A-Za-z0-9_-]{16,})$/.exec(p);
+    // Snippe tells us a payment changed — we then ask Snippe itself for the real status
+    const cb = /^\/pay\/snippe\/([A-Za-z0-9_-]{16,})$/.exec(p);
     if (cb && req.method === 'POST') {
       if (!env.PAY_CALLBACK_KEY || cb[1] !== env.PAY_CALLBACK_KEY) { send(res, 404, 'Not found'); return true; }
-      const body = await readJson(req);
+      const body = await readJson(req); const h = readWebhook(body);
       for (const co of COMPANIES) {
-        const D = scopes.get(co.id); let r;
-        try { r = readCallback(ENV.get(co.id), co, body); } catch (e) { continue; }
-        const pr = r.ref && D.get('_payreq', r.ref); if (!pr) continue;
-        if (pr.status === 'paid') { send(res, 200, { ok: true, already: true }); return true; }
-        if (!r.ok) { await D.put('_payreq', r.ref, { ...pr, status: 'failed', doneAt: Date.now(), note: String(body.message || '') }); send(res, 200, { ok: true }); return true; }
-        if (r.amount && r.amount < pr.amount) { await D.put('_payreq', r.ref, { ...pr, status: 'short', doneAt: Date.now(), got: r.amount }); send(res, 200, { ok: true }); return true; }
-        const o = D.get('orders', pr.orderId);
-        if (o) {
-          const prov = PROVIDERS.find((x) => x.id === pr.provider) || {};
-          const pay = { amount: pr.amount, method: prov.method || pr.provider, at: Date.now(), by: 'Customer app', ref: r.reference, phone: pr.phone, alert: { st: 'sent', at: Date.now() } };
-          await D.put('orders', pr.orderId, { ...o, payments: [...(o.payments || []), pay] });
-          await logEvent(D, { type: 'activity', who: (o.customerName || 'Customer') + ' (customer app)', role: 'customer', action: 'paid', what: `${pr.amount} on ${o.ticket} with ${pay.method} (ref ${r.reference || '—'})`, coll: 'orders', docId: pr.orderId });
-          try { await notifyAll(ENV.get(co.id), { title: `💳 TSh ${pr.amount.toLocaleString('en-US')} · ${pay.method}`, body: `${o.ticket} · ${o.customerName || ''}\nPaid in the customer app`, tag: 'pay-' + r.ref }); } catch (e) { /* no devices */ }
-        }
-        await D.put('_payreq', r.ref, { ...pr, status: 'paid', doneAt: Date.now(), reference: r.reference });
-        send(res, 200, { ok: true }); return true;
+        const D = scopes.get(co.id);
+        const ref = (h.ref && D.get('_payreq', h.ref) && h.ref) || (D.list('_payreq').find((x) => x.reference && x.reference === h.reference) || {}).id;
+        if (!ref) continue;
+        try { const st = await settle(co, ref); send(res, 200, { ok: true, status: st }); } catch (e) { send(res, 502, { ok: false }); }
+        return true;
       }
       send(res, 200, { ok: false, error: 'unknown reference' }); return true;
     }
@@ -109,12 +123,12 @@ export function customerRoutes(d) {
     const s = settingsOf(w.D);
 
     if (p === '/api/c/me') {
-      const pc = azamConfig(ENV.get(w.co.id), w.co);
+      const pc = payConfig(ENV.get(w.co.id), w.co);
       send(res, 200, {
         company: publicInfo(w.co), account: w.user,
         customer: w.cust ? { id: w.cust.id, name: w.cust.name, phone: mask(w.cust.phone), points: points(w.D, w.cust.id), rawPhone: localPhone(w.cust.phone) } : null,
         shop: { name: s.shopName || w.co.name, phone: s.phone || '', address: s.address || '', methods: s.methods || [], lipa: s.lipa || s.lipaNumbers || '' },
-        pay: { enabled: pc.enabled, test: pc.enabled && !pc.live, providers: PROVIDERS.map((x) => ({ id: x.id, label: x.label })) }
+        pay: { enabled: pc.enabled && !!env.PAY_CALLBACK_KEY, test: pc.test, providers: PROVIDERS.map((x) => x.label) }
       }); return true;
     }
     if (p === '/api/c/signout' && req.method === 'POST') { await revokeSessions(docs, (x) => x.id === w.sid, 'self'); send(res, 200, { ok: true }); return true; }
@@ -149,18 +163,28 @@ export function customerRoutes(d) {
       const t = orderTotals(o); const bal = Math.max(0, t.bal);
       if (o.accountId || !bal) { send(res, 400, { error: 'Nothing to pay on this order.' }); return true; }
       const phone = localPhone(b.phone || w.cust.phone); if (!/^0[67]\d{8}$/.test(phone)) { send(res, 400, { error: 'Enter a valid mobile money number (07… or 06…)' }); return true; }
-      const provider = String(b.provider || guessProvider(phone));
+      const busy = w.D.list('_payreq').find((x) => x.orderId === String(b.orderId) && x.status === 'pending' && Date.now() - x.at < 90e3);
+      if (busy) { send(res, 200, { ok: true, ref: busy.id, amount: busy.amount }); return true; }
       const ref = newPayRef(w.co);
-      await w.D.put('_payreq', ref, { orderId: String(b.orderId), ticket: o.ticket, amount: bal, phone, provider, status: 'pending', at: Date.now(), uid: w.uid });
+      await w.D.put('_payreq', ref, { orderId: String(b.orderId), ticket: o.ticket, amount: bal, phone, status: 'pending', at: Date.now(), uid: w.uid });
       try {
-        const r = await startMobilePayment(ENV.get(w.co.id), w.co, { phone, amount: bal, provider, externalId: ref });
-        await w.D.put('_payreq', ref, { ...w.D.get('_payreq', ref), transactionId: r.transactionId });
-        send(res, 200, { ok: true, ref, amount: bal, message: r.message });
+        const r = await startMobilePayment(ENV.get(w.co.id), w.co, { phone, amount: bal, ref, customer: { name: w.cust.name || w.user.name, email: w.user.email, ticket: o.ticket }, webhookUrl: `${siteFor(w.co, req)}/pay/snippe/${env.PAY_CALLBACK_KEY}` });
+        await w.D.put('_payreq', ref, { ...w.D.get('_payreq', ref), reference: r.reference });
+        send(res, 200, { ok: true, ref, amount: bal });
       } catch (e) { await w.D.put('_payreq', ref, { ...w.D.get('_payreq', ref), status: 'failed', note: e.message }); send(res, 400, { error: e.message }); }
       return true;
     }
     const pm = /^\/api\/c\/pay\/([A-Za-z0-9]+)$/.exec(p);
-    if (pm) { const pr = w.D.get('_payreq', pm[1]); if (!pr || pr.uid !== w.uid) { send(res, 404, { error: 'Not found' }); return true; } send(res, 200, { status: pr.status, amount: pr.amount, ticket: pr.ticket }); return true; }
+    if (pm) {
+      let pr = w.D.get('_payreq', pm[1]); if (!pr || pr.uid !== w.uid) { send(res, 404, { error: 'Not found' }); return true; }
+      // if Snippe's message is late, ask Snippe directly (at most every 6 seconds)
+      if (pr.status === 'pending' && pr.reference && Date.now() - (pr.checkedAt || pr.at) > 6000) {
+        await w.D.put('_payreq', pm[1], { ...pr, checkedAt: Date.now() });
+        try { await settle(w.co, pm[1]); } catch (e) { /* try again next time */ }
+        pr = w.D.get('_payreq', pm[1]);
+      }
+      send(res, 200, { status: pr.status, amount: pr.amount, ticket: pr.ticket }); return true;
+    }
 
     send(res, 404, { error: 'Not found' }); return true;
   };

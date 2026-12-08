@@ -93,7 +93,7 @@ function who(req, url) {
   }
   const want = String(req.headers['x-company'] || url.searchParams.get('co') || '');
   const sel = mine.find((x) => x.c.id === want) || mine[0] || null;
-  return { user, mine, co: sel ? sel.c : null, role: sel ? sel.role : null, sid: p.sid, kind: p.kind || 'admin' };
+  return { user, mine, co: sel ? sel.c : null, role: sel ? sel.role : null, sid: p.sid, kind: p.kind || 'admin', tok: p };
 }
 const sessInfo = (req, extra) => ({ device: deviceName(req.headers['user-agent']), ip: clientIp(req), ...extra });
 async function alertAdmins(co, title, body) { try { await notifyAll(ENV.get(co.id), { title, body, tag: 'sec-' + Date.now(), urgent: true }); } catch (e) { /* no devices yet */ } }
@@ -215,7 +215,7 @@ setInterval(() => { if (!dbError) docs.pruneBlobs(120 * 864e5).catch(() => {}); 
 setInterval(() => { if (!dbError) runDailyAll().then((r) => { for (const [k, v] of Object.entries(r.companies)) if (v.sent) console.log('Daily report sent', k, v.sent); }); }, 60000).unref();
 
 /* ---------------- customer app ---------------- */
-const custHandle = customerRoutes({ env, docs, scopes, COMPANIES, byId, domainCo: (h) => domainCo(h), SINGLE, ENV, send, readJson, verifyGoogle, makeToken, readToken, openSession, checkSession, revokeSessions, logEvent, notifyAll, pubIdx: { get: (id) => pubIdx.get(id) }, deviceName, clientIp, publicInfo });
+const custHandle = customerRoutes({ env, docs, scopes, COMPANIES, byId, domainCo: (h) => domainCo(h), SINGLE, ENV, send, readJson, verifyGoogle, makeToken, readToken, openSession, checkSession, revokeSessions, logEvent, notifyAll, pubIdx: { get: (id) => pubIdx.get(id) }, deviceName, clientIp, publicInfo, siteFor: (co, req) => siteFor(co, req) });
 function serveCustomer(res, co) {
   let html = fs.readFileSync(path.join(PUBLIC, 'customer.html'), 'utf8');
   const t = co.theme;
@@ -385,7 +385,9 @@ export const server = http.createServer(async (req, res) => {
       const { user, role, co } = w;
       const D = scopes.get(co.id), E = ENV.get(co.id);
 
-      if (p === '/api/me') return send(res, 200, { kind: w.kind, staffId: user.staffId || '', user: { id: user.id, email: user.email, name: user.name, picture: user.picture }, role, company: publicInfo(co), companies: w.mine.map((x) => ({ ...publicInfo(x.c), role: x.role })), alertsLink: role === 'admin' ? alertsLink(co) : '', db: docs.kind });
+      // admins sign in with Google once per device: their pass quietly renews itself while they use the app
+      const renew = w.kind === 'admin' && w.tok && Date.now() - (+w.tok.iat || 0) > 7 * 86400e3 ? makeToken(env, { id: w.tok.uid, email: w.tok.email }, Date.now(), { kind: 'admin', sid: w.sid }) : undefined;
+      if (p === '/api/me') return send(res, 200, { renew, kind: w.kind, staffId: user.staffId || '', user: { id: user.id, email: user.email, name: user.name, picture: user.picture }, role, company: publicInfo(co), companies: w.mine.map((x) => ({ ...publicInfo(x.c), role: x.role })), alertsLink: role === 'admin' ? alertsLink(co) : '', db: docs.kind });
 
       if (p === '/api/stream') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });

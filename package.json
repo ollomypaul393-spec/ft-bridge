@@ -1,6 +1,6 @@
 {
   "name": "fast-technology",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Fast Technology Dry Cleaner — shop management app, sign-in, live data (Neon), payment notifications, WhatsApp and email, on Render",
   "private": true,
   "type": "module",

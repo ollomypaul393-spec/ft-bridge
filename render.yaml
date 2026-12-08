@@ -48,15 +48,7 @@ services:
         value: v23.0
       - key: PAY_CALLBACK_KEY
         generateValue: true
-      - key: AZAMPAY_ENV
-        value: sandbox
-      - key: AZAMPAY_APP_NAME
-        sync: false
-      - key: AZAMPAY_CLIENT_ID
-        sync: false
-      - key: AZAMPAY_CLIENT_SECRET
-        sync: false
-      - key: AZAMPAY_API_KEY
+      - key: SNIPPE_API_KEY
         sync: false
       - key: SHOP_TZ
         value: Africa/Dar_es_Salaam

@@ -64,7 +64,8 @@
   const shopCo = () => LOCK || coId || (COS.length === 1 ? COS[0].id : '');
   const initials = (n) => String(n || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   let staffList = [], pinFor = null, pinTyped = '', pinBusy = false;
-  function showSignIn(note) { return shopCo() ? showStaffPicker(note) : showShopChooser(note); }
+  const adminDevice = () => { try { return localStorage.getItem('ft-admin-device') || ''; } catch (e) { return ''; } };
+  function showSignIn(note) { if (adminDevice() && (shopCo() || COS.length < 2)) return showAdmin(note, true); return shopCo() ? showStaffPicker(note) : showShopChooser(note); }
   function showShopChooser(note) {
     body(`<h2 class="ftauth-h">Choose your shop</h2>${note ? `<p class="ftauth-err">${esc(note)}</p>` : ''}<div class="copick">${COS.map((c) => `<button class="coopt" data-co="${esc(c.id)}" style="--c1:${esc(c.theme.nav)};--c2:${esc(c.theme.accent)}"><span class="cologo${c.logo ? ' img' : ''}">${c.logo ? `<img src="${esc(c.logo)}" alt="">` : esc(c.short)}</span><span><b>${esc(c.name)}</b></span></button>`).join('')}</div>`);
     document.querySelectorAll('.coopt').forEach((b) => (b.onclick = () => { coId = b.dataset.co; try { localStorage.setItem('ft-company', coId); } catch (e) {} rebrand(coOf(coId)); showStaffPicker(); }));
@@ -123,12 +124,12 @@
       const e = document.getElementById('pinErr'); if (e) e.textContent = j.error || 'Wrong PIN';
     } catch (e) { pinBusy = false; pinTyped = ''; const er = document.getElementById('pinErr'); if (er) er.textContent = 'No connection. Try again.'; const d = document.getElementById('ftDots'); if (d) d.innerHTML = pinDots(); }
   }
-  function showAdmin(note) {
+  function showAdmin(note, again) {
     pinFor = null;
-    body(`<h2 class="ftauth-h">Admin sign-in</h2><p class="ftauth-msg">Owners and admins sign in with their Google email</p>${note ? `<p class="ftauth-err">${esc(note)}</p>` : ''}<div id="gbtn"></div>
+    body(`<h2 class="ftauth-h">${again ? 'Welcome back' : 'Admin sign-in'}</h2><p class="ftauth-msg">${again ? 'Signing you in with Google…' : 'Owners and admins sign in with their Google email — only once on each phone'}</p>${note ? `<p class="ftauth-err">${esc(note)}</p>` : ''}<div id="gbtn"></div>
       <p class="ftauth-small"><button class="ftauth-link" id="toStaff">← Back to staff sign-in</button></p>`);
-    document.getElementById('toStaff').onclick = () => showSignIn();
-    renderGoogle();
+    document.getElementById('toStaff').onclick = () => { try { localStorage.removeItem('ft-admin-device'); } catch (e) {} showSignIn(); };
+    renderGoogle(again);
   }
   function showDenied(email) {
     body(`<h2 class="ftauth-h">Not an admin</h2><p class="ftauth-email">${esc(email || '')}</p><p class="ftauth-msg">Email sign-in is only for the owner and admins. Workers sign in with their name and PIN.</p>
@@ -139,12 +140,13 @@
     body(`<div class="ftauth-wait"><span class="ftauth-spin"></span>${n > 2 ? 'Waking up — this can take up to a minute…' : 'Loading…'}</div>`);
   }
   let gTries = 0;
-  function renderGoogle() {
+  function renderGoogle(auto) {
     const el = document.getElementById('gbtn'); if (!el) return;
     const clientId = (CFG.googleClientIds || {})[coId || (window.FT_CO || {}).id] || CFG.googleClientId;
     if (!clientId) { el.innerHTML = '<p class="ftauth-err">Google sign-in is not set up on the server yet (GOOGLE_CLIENT_ID).</p>'; return; }
-    if (!(window.google && google.accounts && google.accounts.id)) { if (gTries++ < 100) setTimeout(renderGoogle, 150); else el.innerHTML = '<p class="ftauth-err">Could not load Google sign-in. Check the internet and reload.</p>'; return; }
-    google.accounts.id.initialize({ client_id: clientId, callback: onCredential, auto_select: false, ux_mode: 'popup' });
+    if (!(window.google && google.accounts && google.accounts.id)) { if (gTries++ < 100) setTimeout(() => renderGoogle(auto), 150); else el.innerHTML = '<p class="ftauth-err">Could not load Google sign-in. Check the internet and reload.</p>'; return; }
+    google.accounts.id.initialize({ client_id: clientId, callback: onCredential, auto_select: !!auto, ux_mode: 'popup' });
+    if (auto) try { google.accounts.id.prompt(); } catch (e) {}
     el.innerHTML = ''; google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', logo_alignment: 'center', width: Math.min(300, el.clientWidth || 300) });
   }
   async function onCredential(resp) {
@@ -174,7 +176,7 @@
   function signOut(note) {
     if (token) fetch('/api/auth/signout', { method: 'POST', headers: { authorization: 'Bearer ' + token } }).catch(() => {});
     token = ''; try { localStorage.removeItem(TK); if (note) sessionStorage.setItem('ft-note', note); } catch (e) {}
-    try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) {}
+    try { if (!adminDevice() && window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) {}
     if (me) { location.reload(); return; }
     showSignIn(note);
   }
@@ -187,7 +189,7 @@
   }
   window.ftSwitchCompany = (id) => { try { localStorage.setItem('ft-company', id); } catch (e) {} if (CFG.lockCompany) return; location.href = '/' + id; };
   window.ftSignOutNow = () => signOut();
-  window.ftSignOut = () => { if (confirm('Sign out of this device?')) signOut(); };
+  window.ftSignOut = () => { if (confirm('Sign out of this device? You will need Google to sign in again.')) { try { localStorage.removeItem('ft-admin-device'); } catch (e) {} signOut(); } };
   /* a worker locking the screen / stepping away: back to the name list */
   window.ftStaffOut = (note) => signOut(note || '');
 
@@ -196,6 +198,8 @@
     for (let n = 0; ; n++) {
       try {
         me = await api('/api/me');
+        if (me.renew) { token = me.renew; try { localStorage.setItem(TK, token); } catch (e) {} }
+        if (me.kind !== 'staff') try { localStorage.setItem('ft-admin-device', me.user.email || '1'); } catch (e) {}
         let chosen = ''; try { chosen = localStorage.getItem('ft-company') || ''; } catch (e) {}
         if (LOCK && me.company.id !== LOCK) { const want = coOf(LOCK); me = null; return body(`<p class="ftauth-msg"><span class="ftauth-err">This Google account is not on ${esc(want ? want.name : 'this shop')}'s staff list.</span></p><p class="ftauth-small">Ask the owner to add your Gmail to your staff profile in that shop.</p><button class="coopt" onclick="ftSignOutNow()" style="justify-content:center">Use another Google account</button>`); }
         if (!LOCK && me.companies.length > 1 && !me.companies.some((c) => c.id === chosen)) { me = null; return pickCompany(); }

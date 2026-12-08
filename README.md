@@ -79,9 +79,9 @@ Permanent System User token → `WA_TOKEN`; Phone number ID → `WA_PHONE_ID`; c
 ## 8. Customer app and in-app payments
 - Customer app: `https://<your-site>/c` (for example https://fast-technology-8z1g.onrender.com/c). Customers sign in with Google, link once (scan the receipt QR or ticket + phone), then see orders, receipts and pay.
 - Google: the OAuth consent screen must be **Published** (In production) so any customer can sign in.
-- Payments use **AzamPay** (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, AzamPesa). Make a merchant account at azampay.co.tz, then in Render add `AZAMPAY_APP_NAME`, `AZAMPAY_CLIENT_ID`, `AZAMPAY_CLIENT_SECRET`, `AZAMPAY_API_KEY` and `AZAMPAY_ENV` (`sandbox` while testing, `live` when approved). HT can use its own account with `_HT` on the end of each name.
-- Give AzamPay this callback address: `https://<your-site>/pay/azampay/<PAY_CALLBACK_KEY>` (copy PAY_CALLBACK_KEY from Render → Environment; it must be at least 16 letters/numbers).
-- Without AzamPay keys, the Pay button shows your Lipa number instead.
+- Payments use **Snippe** (snippe.sh): M-Pesa, Mixx by Yas, Airtel Money, HaloPesa. Make an account at snippe.sh, go to **Settings → API Keys**, create a key and put it in Render as `SNIPPE_API_KEY` (High Technology can use its own account as `SNIPPE_API_KEY_HT`).
+- The app tells Snippe its webhook address by itself (`https://<your-site>/pay/snippe/<PAY_CALLBACK_KEY>`), and always double-checks each payment with Snippe before marking an order paid.
+- Without a Snippe key, the Pay button shows your Lipa number instead.
 
 ## Free plan notes
 - The server sleeps after 15 minutes with nobody using it; the next visit takes up to a minute (the app shows “Starting the shop server…”). While the app is open it stays awake.

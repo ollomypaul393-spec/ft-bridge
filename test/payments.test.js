@@ -1,42 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { guessProvider, localPhone, intlPhone, azamConfig, readCallback, startMobilePayment } from '../src/payments.js';
+import { guessProvider, methodFor, localPhone, intlPhone, payConfig, readWebhook, startMobilePayment, paymentStatus } from '../src/payments.js';
 
-const ht = { id: 'ht', prefix: 'ht__' }, ft = { id: 'ft', prefix: '' };
+const ht = { id: 'ht', prefix: 'ht__', short: 'HT' }, ft = { id: 'ft', prefix: '', short: 'FT' };
 
 test('phone numbers and networks', () => {
   assert.equal(localPhone('+255 754 111 222'), '0754111222');
   assert.equal(localPhone('754111222'), '0754111222');
   assert.equal(intlPhone('0754 111 222'), '255754111222');
   assert.equal(guessProvider('0754111222'), 'Mpesa');
-  assert.equal(guessProvider('0713000000'), 'Tigo');
-  assert.equal(guessProvider('0688000000'), 'Airtel');
-  assert.equal(guessProvider('0622000000'), 'Halopesa');
+  assert.equal(methodFor('0713000000'), 'Mixx by Yas');
+  assert.equal(methodFor('0688000000'), 'Airtel Money');
 });
 
-test('each shop can have its own AzamPay account', () => {
-  const env = { AZAMPAY_CLIENT_ID: 'ft-id', AZAMPAY_CLIENT_ID_HT: 'ht-id', AZAMPAY_ENV: 'live' };
-  assert.equal(azamConfig(env, ft).clientId, 'ft-id');
-  assert.equal(azamConfig(env, ht).clientId, 'ht-id');
-  assert.equal(azamConfig(env, ht).live, true);
+test('each shop can have its own Snippe account', () => {
+  const env = { SNIPPE_API_KEY: 'snp_ft', SNIPPE_API_KEY_HT: 'snp_ht' };
+  assert.equal(payConfig(env, ft).apiKey, 'snp_ft');
+  assert.equal(payConfig(env, ht).apiKey, 'snp_ht');
+  assert.equal(payConfig({}, ft).enabled, false);
 });
 
-test('callback result is read safely', () => {
-  const r = readCallback({}, ft, { utilityref: 'FTX1', transactionstatus: 'success', amount: '13000', reference: 'MP1' });
-  assert.deepEqual([r.ref, r.ok, r.amount, r.reference], ['FTX1', true, 13000, 'MP1']);
-  assert.equal(readCallback({}, ft, { utilityref: 'FTX1', transactionstatus: 'failure' }).ok, false);
-  assert.throws(() => readCallback({ AZAMPAY_CALLBACK_PASSWORD: 'pw' }, ft, { utilityref: 'x', password: 'nope' }));
+test('webhook body is read', () => {
+  assert.deepEqual(readWebhook({ event: 'payment.completed', data: { reference: 'abc', metadata: { ref: 'FTX1' } } }), { reference: 'abc', ref: 'FTX1', event: 'payment.completed' });
 });
 
-test('checkout is sent to AzamPay with the customer number', async () => {
+test('payment is sent to Snippe and status is checked with Snippe', async () => {
   const calls = []; const old = globalThis.fetch;
-  globalThis.fetch = async (u, init) => { calls.push([String(u), init && init.body]); return new Response(JSON.stringify(String(u).includes('GenerateToken') ? { data: { accessToken: 'T', expire: new Date(Date.now() + 3600e3).toISOString() } } : { success: true, transactionId: 'TX1' }), { status: 200 }); };
+  globalThis.fetch = async (u, init) => { calls.push([String(u), init]); return new Response(JSON.stringify(init.method === 'POST' ? { status: 'success', data: { reference: 'snp-ref-1', status: 'pending' } } : { status: 'success', data: { reference: 'snp-ref-1', status: 'completed', amount: { value: 5000, currency: 'TZS' } } }), { status: 200 }); };
   try {
-    const env = { AZAMPAY_APP_NAME: 'a', AZAMPAY_CLIENT_ID: 'b', AZAMPAY_CLIENT_SECRET: 'c', AZAMPAY_API_KEY: 'k' };
-    const r = await startMobilePayment(env, ft, { phone: '0754111222', amount: 5000, provider: 'Mpesa', externalId: 'FTREF1' });
-    assert.equal(r.transactionId, 'TX1');
-    const body = JSON.parse(calls.find((c) => c[0].includes('/mno/checkout'))[1]);
-    assert.equal(body.accountNumber, '255754111222'); assert.equal(body.provider, 'Mpesa'); assert.equal(body.currency, 'TZS'); assert.equal(+body.amount, 5000);
-    assert.ok(calls.every((c) => c[0].includes('sandbox')), 'sandbox until AZAMPAY_ENV=live');
+    const env = { SNIPPE_API_KEY: 'snp_key' };
+    const r = await startMobilePayment(env, ft, { phone: '0754111222', amount: 5000, ref: 'FTREF1', customer: { name: 'Asha Mwinyi', email: 'a@gmail.com' }, webhookUrl: 'https://x/pay/snippe/k' });
+    assert.equal(r.reference, 'snp-ref-1');
+    const [u, init] = calls[0]; const body = JSON.parse(init.body);
+    assert.equal(u, 'https://api.snippe.sh/v1/payments'); assert.equal(init.headers.authorization, 'Bearer snp_key'); assert.equal(init.headers['Idempotency-Key'], 'FTREF1');
+    assert.equal(body.payment_type, 'mobile'); assert.equal(body.phone_number, '255754111222'); assert.deepEqual(body.details, { amount: 5000, currency: 'TZS' });
+    assert.deepEqual(body.customer, { firstname: 'Asha', lastname: 'Mwinyi', email: 'a@gmail.com' }); assert.equal(body.metadata.ref, 'FTREF1');
+    const st = await paymentStatus(env, ft, 'snp-ref-1');
+    assert.deepEqual([st.status, st.amount], ['completed', 5000]);
+    assert.equal(calls[1][0], 'https://api.snippe.sh/v1/payments/snp-ref-1');
   } finally { globalThis.fetch = old; }
 });
