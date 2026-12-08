@@ -504,7 +504,7 @@ class OrderCard extends StatelessWidget {
           Expanded(child: FilledButton.icon(style: softButton(), onPressed: () => orderSheet(context, s, o), icon: const Icon(Icons.receipt_rounded, size: 18), label: Text(t('receipt')))),
           if (bal > 0) ...[
             const SizedBox(width: 8),
-            Expanded(child: FilledButton.icon(style: softButton().copyWith(backgroundColor: WidgetStatePropertyAll(co.accent), foregroundColor: WidgetStatePropertyAll(co.ink)), onPressed: () => paySheet(context, s, o), icon: const Icon(Icons.payments_outlined, size: 18), label: Text('${t('pay')} ${money(bal)}'))),
+            Expanded(child: FilledButton.icon(style: softButton().copyWith(backgroundColor: WidgetStatePropertyAll(co.accent), foregroundColor: WidgetStatePropertyAll(co.ink)), onPressed: () => paySheet(context, s, o), icon: const Icon(Icons.payments_outlined, size: 18), label: Text('${t('pay')} ${plain(bal)}'))),
           ] else if (stepOf(o, stages) == 2) ...[
             const SizedBox(width: 8),
             Expanded(child: FilledButton.icon(style: softButton().copyWith(backgroundColor: WidgetStatePropertyAll(co.accent), foregroundColor: WidgetStatePropertyAll(co.ink)), onPressed: () => bookSheet(context, s, type: 'delivery', orderId: str(o['id'])), icon: const Icon(Icons.card_giftcard_rounded, size: 18), label: Text(t('deliverMe')))),
