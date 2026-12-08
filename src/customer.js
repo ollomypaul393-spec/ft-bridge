@@ -29,6 +29,7 @@ const mask = (p) => { const l = localPhone(p); return l.length >= 7 ? l.slice(0,
 export function customerRoutes(d) {
   const { env, docs, scopes, COMPANIES, byId, domainCo, SINGLE, ENV, send, readJson, verifyGoogle, makeToken, readToken, openSession, checkSession, revokeSessions, logEvent, notifyAll, pubIdx, deviceName, clientIp, publicInfo, siteFor } = d;
   const linkTries = new Map();
+  const appCodes = new Map(); // one-time codes: browser sign-in -> native app (code -> { token, exp })
 
   function pickCo(req, url, b) {
     return byId(String((b && b.co) || url.searchParams.get('co') || req.headers['x-company'] || '')) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
@@ -153,6 +154,14 @@ export function customerRoutes(d) {
       send(res, 200, { ok: false, error: 'unknown reference' }); return true;
     }
 
+    // the Android app signs in through the browser, then swaps a short one-time code for its own pass
+    if (p === '/api/c/app/exchange' && req.method === 'POST') {
+      const b = await readJson(req); const c = appCodes.get(String(b.code || ''));
+      appCodes.delete(String(b.code || ''));
+      if (!c || c.exp < Date.now()) { send(res, 400, { error: 'This sign-in link has expired. Please sign in again.' }); return true; }
+      send(res, 200, { token: c.token, co: c.co }); return true;
+    }
+
     if (p === '/api/c/auth/google' && req.method === 'POST') {
       const b = await readJson(req); const co = pickCo(req, url, b);
       if (!co) { send(res, 400, { error: 'Choose a shop' }); return true; }
@@ -188,6 +197,13 @@ export function customerRoutes(d) {
         app: { android: `/apk/${w.co.id === 'ht' ? 'high' : 'fast'}-technology.apk` },
         pay: { enabled: pc.enabled && !!env.PAY_CALLBACK_KEY, test: pc.test, providers: PROVIDERS.map((x) => x.label) }
       }); return true;
+    }
+    if (p === '/api/c/app/code' && req.method === 'POST') {
+      for (const [k, v] of appCodes) if (v.exp < Date.now()) appCodes.delete(k);
+      const code = crypto.randomBytes(18).toString('base64url');
+      const h = req.headers.authorization || ''; const tok = h.startsWith('Bearer ') ? h.slice(7) : '';
+      appCodes.set(code, { token: tok, co: w.co.id, exp: Date.now() + 5 * 60000 });
+      send(res, 200, { code }); return true;
     }
     if (p === '/api/c/signout' && req.method === 'POST') { await revokeSessions(docs, (x) => x.id === w.sid, 'self'); send(res, 200, { ok: true }); return true; }
 

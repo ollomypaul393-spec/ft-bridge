@@ -1,0 +1,79 @@
+name: Native apps
+# Builds the real Android customer apps (Flutter) for Fast Technology and High Technology and puts them on the website:
+#   https://<site>/app  →  /apk/fast-technology-app.apk  or  /apk/high-technology-app.apk
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/native.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: native
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+      - name: Signing key (kept between builds so updates install over the old app)
+        uses: actions/cache@v4
+        with:
+          path: .native-key
+          key: native-key-v1
+      - name: Make the key the first time
+        env:
+          KS_B64: ${{ secrets.NATIVE_KEYSTORE_B64 }}
+          KS_PASS_SECRET: ${{ secrets.NATIVE_KEYSTORE_PASS }}
+        run: |
+          mkdir -p .native-key
+          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > .native-key/key.jks; printf %s "$KS_PASS_SECRET" > .native-key/pass; fi
+          if [ ! -f .native-key/key.jks ]; then
+            P=$(openssl rand -hex 16); printf %s "$P" > .native-key/pass
+            keytool -genkeypair -keystore .native-key/key.jks -alias customer -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$P" -keypass "$P" -dname "CN=Fast Technology, O=Fast Technology, L=Dodoma, C=TZ"
+          fi
+          P=$(cat .native-key/pass); echo "::add-mask::$P"
+          echo "KS_FILE=$PWD/.native-key/key.jks" >> "$GITHUB_ENV"; echo "KS_PASS=$P" >> "$GITHUB_ENV"
+      - name: Build both apps
+        run: |
+          set -o pipefail
+          : > ci.log
+          for CO in ft ht; do
+            if [ "$CO" = ft ]; then ORG=com.fasttechnology; else ORG=com.hightechnology; fi
+            flutter create --org $ORG --project-name app --platforms android /tmp/app-$CO 2>&1 | tail -3 | tee -a ci.log
+            python3 mobile/tool/prepare.py $CO /tmp/app-$CO mobile 2>&1 | tee -a ci.log
+            (cd /tmp/app-$CO && flutter pub get && dart run flutter_launcher_icons && flutter analyze --no-fatal-infos --no-fatal-warnings && \
+              flutter build apk --release --dart-define=CO=$CO --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}) 2>&1 | tee -a ci.log
+          done
+      - name: Put the apps on the website
+        run: |
+          mkdir -p public/apk
+          cp /tmp/app-ft/build/app/outputs/flutter-apk/app-release.apk public/apk/fast-technology-app.apk
+          cp /tmp/app-ht/build/app/outputs/flutter-apk/app-release.apk public/apk/high-technology-app.apk
+          FP=$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias customer | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//')
+          printf '{"sha256":"%s","version":"1.0.%s","builtAt":"%s","ft":"com.fasttechnology.app","ht":"com.hightechnology.app"}\n' "$FP" "${{ github.run_number }}" "$(date -u +%FT%TZ)" > public/apk/native.json
+          ls -la public/apk
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/apk
+          git commit -m "Native customer apps 1.0.${{ github.run_number }}" || exit 0
+          git pull --rebase origin main && git push origin HEAD:main
+      - name: Keep the error log for checking
+        if: failure()
+        run: |
+          [ -f ci.log ] || echo "no log" > ci.log
+          cp ci.log /tmp/ci.log
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-logs-new
+          git rm -rf --cached . > /dev/null
+          cp /tmp/ci.log ci.log
+          git add -f ci.log
+          git commit -m "build log ${{ github.run_number }}"
+          git push -f origin HEAD:refs/heads/ci-logs

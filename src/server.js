@@ -216,6 +216,30 @@ setInterval(() => { if (!dbError) runDailyAll().then((r) => { for (const [k, v] 
 
 /* ---------------- customer app ---------------- */
 const custHandle = customerRoutes({ env, docs, scopes, COMPANIES, byId, domainCo: (h) => domainCo(h), SINGLE, ENV, send, readJson, verifyGoogle, makeToken, readToken, openSession, checkSession, revokeSessions, logEvent, notifyAll, pubIdx: { get: (id) => pubIdx.get(id) }, deviceName, clientIp, publicInfo, siteFor: (co, req) => siteFor(co, req) });
+const APP_IDS = { ft: { pkg: 'com.fasttechnology.app', scheme: 'ftcustomer' }, ht: { pkg: 'com.hightechnology.app', scheme: 'htcustomer' } };
+function appLoginPage(co, env) {
+  const t = co.theme || {}, a = APP_IDS[co.id] || APP_IDS.ft;
+  const clientId = env['GOOGLE_CLIENT_ID_' + co.id.toUpperCase()] || env.GOOGLE_CLIENT_ID || '';
+  const e = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(co.name)} — sign in</title><meta name="theme-color" content="${e(t.nav)}">
+<script src="https://accounts.google.com/gsi/client" async></script>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:linear-gradient(160deg,${e(t.nav)},${e(t.nav2 || t.nav)});padding:20px;box-sizing:border-box}
+.c{background:#fff;border-radius:24px;padding:28px 22px;max-width:380px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.3)}img{width:150px;border-radius:18px}h1{font-size:21px;margin:14px 0 6px}p{color:#666;margin:0 0 18px}
+#g{display:flex;justify-content:center;min-height:44px}.b{display:block;background:${e(t.accent)};color:${e(t.ink || '#111')};font-weight:800;text-decoration:none;border-radius:14px;padding:15px;margin-top:8px;font-size:17px}.err{color:#c62828;font-weight:600}</style></head>
+<body><div class="c">${co.logoFull || co.logo ? `<img src="${e(co.logoFull || co.logo)}" alt="">` : ''}<h1>${e(co.name)}</h1><div id="box"><p>Sign in with Google to open your account in the app.</p><div id="g"></div></div></div>
+<script>
+const CO=${JSON.stringify(co.id)},SCHEME=${JSON.stringify(a.scheme)},PKG=${JSON.stringify(a.pkg)};
+function back(code){const u='intent://login?code='+encodeURIComponent(code)+'#Intent;scheme='+SCHEME+';package='+PKG+';end';
+ document.getElementById('box').innerHTML='<p>✅ Signed in. Tap below to go back to the app.</p><a class="b" href="'+u+'">Open the app</a>';
+ try{location.href=u}catch(e){}}
+async function cb(r){document.getElementById('box').innerHTML='<p>Signing in…</p>';
+ try{const a=await fetch('/api/c/auth/google',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({credential:r.credential,co:CO})});const j=await a.json();if(!a.ok)throw new Error(j.error||'Sign-in failed');
+  const b=await fetch('/api/c/app/code',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+j.token}});const k=await b.json();if(!b.ok)throw new Error(k.error||'Sign-in failed');back(k.code);}
+ catch(e){document.getElementById('box').innerHTML='<p class="err">'+(e.message||'Sign-in failed')+'</p><a class="b" href="">Try again</a>'}}
+(function go(n){if(!(window.google&&google.accounts&&google.accounts.id)){if(n<100)return setTimeout(()=>go(n+1),150);document.getElementById('box').innerHTML='<p class="err">No internet. Please try again.</p>';return}
+ google.accounts.id.initialize({client_id:${JSON.stringify(clientId)},callback:cb,ux_mode:'popup'});google.accounts.id.renderButton(document.getElementById('g'),{theme:'outline',size:'large',shape:'pill',text:'continue_with',width:300});})(0);
+</script></body></html>`;
+}
 function serveCustomer(res, co) {
   let html = fs.readFileSync(path.join(PUBLIC, 'customer.html'), 'utf8');
   const t = co.theme;
@@ -269,7 +293,7 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 200, fps.length ? pkgs.map((pkg) => ({ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: pkg, sha256_cert_fingerprints: fps } })) : []);
     }
     // short download link: /app → this shop's Android app
-    { const am = /^\/(?:(ft|ht)\/)?app\/?$/.exec(p); if (am) { const c = byId(am[1]) || domainCo(req.headers.host) || COMPANIES[0]; res.writeHead(302, { location: `/apk/${c.id === 'ht' ? 'high' : 'fast'}-technology.apk` }); return res.end(); } }
+    { const am = /^\/(?:(ft|ht)\/)?app\/?$/.exec(p); if (am) { const c = byId(am[1]) || domainCo(req.headers.host) || COMPANIES[0]; const n = `${c.id === 'ht' ? 'high' : 'fast'}-technology`; const native = fs.existsSync(path.join(PUBLIC, 'apk', n + '-app.apk')); res.writeHead(302, { location: `/apk/${n}${native ? '-app' : ''}.apk` }); return res.end(); } }
     if (p === '/qr/sample.png' || p === '/qr/sample.svg') { // sample picture for Meta's template review / the preview
       const link = `${site(req)}/o/sample`;
       if (p.endsWith('.png')) { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); return res.end(qrPng(link)); }
@@ -296,11 +320,18 @@ export const server = http.createServer(async (req, res) => {
       const link = `${siteFor(co, req)}/o/${o.pub}`;
       if (qm[1] === 'qr' && qm[3] === '.png') { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=604800' }); return res.end(qrPng(link)); }
       if (qm[1] === 'qr') return send(res, 200, qrSvg(link), { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=604800' });
-      if (!qm[3]) return send(res, 200, brandify(orderPage(o, { shopName: co.name, ...(scopes.get(co.id).get('settings', 'shop') || {}) }, { qrSrc: `/qr/${o.pub}.svg`, tagline: co.tagline, appPath: SINGLE ? '/' : '/' + co.id, custPath: (SINGLE ? '' : '/' + co.id) + '/c' }), co), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
+      if (!qm[3]) return send(res, 200, brandify(orderPage(o, { shopName: co.name, ...(scopes.get(co.id).get('settings', 'shop') || {}) }, { qrSrc: `/qr/${o.pub}.svg`, tagline: co.tagline, appPath: SINGLE ? '/' : '/' + co.id, custPath: (SINGLE ? '' : '/' + co.id) + '/c', appScheme: (APP_IDS[co.id] || {}).scheme, appPkg: (APP_IDS[co.id] || {}).pkg }), co), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
       return send(res, 404, 'Not found');
     }
 
     // customer app: /c (one shop per address) or /ft/c, /ht/c
+    // sign-in page the Android app opens in the browser: Google sign-in, then back to the app
+    const al = /^\/(?:(ft|ht)\/)?c\/applogin\/?$/.exec(p);
+    if (al && req.method === 'GET') {
+      const co = (al[1] && byId(al[1])) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
+      if (!co) return send(res, 404, 'Not found');
+      return send(res, 200, appLoginPage(co, env), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    }
     const cm = /^\/(?:(ft|ht)\/)?c(?:\/(manifest\.webmanifest|sw\.js))?\/?$/.exec(p);
     if (cm && req.method === 'GET') {
       const co = (cm[1] && byId(cm[1])) || byId(String(url.searchParams.get('co') || '')) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
