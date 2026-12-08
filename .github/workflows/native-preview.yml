@@ -1,0 +1,44 @@
+name: Native app preview
+# Builds the same app for a web browser so its screens can be checked before phones get it.
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/native-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: native-preview
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+      - name: Build preview
+        run: |
+          set -o pipefail
+          for CO in ft ht; do
+            flutter create --org com.preview --project-name app --platforms web /tmp/web-$CO | tail -2
+            python3 - "$CO" <<'PY'
+          import shutil, sys, os
+          co = sys.argv[1]; p = f'/tmp/web-{co}'
+          shutil.rmtree(p + '/lib'); shutil.copytree('mobile/lib', p + '/lib')
+          shutil.copytree('mobile/assets', p + '/assets', dirs_exist_ok=True)
+          shutil.copy('mobile/pubspec.yaml', p + '/pubspec.yaml'); shutil.rmtree(p + '/test', ignore_errors=True)
+          PY
+            (cd /tmp/web-$CO && flutter pub get && flutter build web --release --web-renderer html --no-web-resources-cdn --dart-define=CO=$CO --base-href /$CO/) 2>&1 | tail -5
+            mkdir -p /tmp/out/$CO && cp -r /tmp/web-$CO/build/web/. /tmp/out/$CO/
+          done
+      - name: Save preview
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan preview-new
+          git rm -rf --cached . > /dev/null
+          rm -rf preview && mkdir preview && cp -r /tmp/out/. preview/
+          git add -f preview
+          git commit -qm "preview ${{ github.run_number }}"
+          git push -f origin HEAD:refs/heads/ci-preview
