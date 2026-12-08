@@ -229,6 +229,7 @@ function serveCustomer(res, co) {
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+  res.setHeader('x-ft-app', '1'); // lets the customer app tell our real pages apart from Render's "waking up" page
   try {
     if (p === '/healthz') return send(res, 200, setupProblems.length ? 'setup problem: ' + setupProblems.join(' ') : dbError ? 'starting' : 'ok');
     if (setupProblems.length && !p.startsWith('/api/') && !/^\/(?:(?:ft|ht)\/)?(privacy|terms|data-deletion)\/?$/.test(p)) return send(res, 503, `This app needs a fix in Render → Environment:\n\n- ${setupProblems.join('\n- ')}\n\nAfter fixing, click Save Changes and wait for the app to restart.`);
@@ -304,17 +305,30 @@ export const server = http.createServer(async (req, res) => {
     if (cm && req.method === 'GET') {
       const co = (cm[1] && byId(cm[1])) || byId(String(url.searchParams.get('co') || '')) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
       if (!co) return send(res, 302, '', { location: '/' + COMPANIES[0].id + '/c' });
-      if (cm[2] === 'sw.js') { // customer notifications ("your clothes are ready")
+      if (cm[2] === 'sw.js') { // opens the customer app instantly (even while the server wakes up) + "your clothes are ready" messages
         const base = (SINGLE ? '' : '/' + co.id) + '/c';
-        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache', 'service-worker-allowed': base + '/' });
-        return res.end(`self.addEventListener('install',e=>self.skipWaiting());
-self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch',()=>{});
-self.addEventListener('push',e=>{let d={};try{d=e.data?e.data.json():{}}catch(x){d={title:${JSON.stringify(co.brand || co.name)},body:e.data?e.data.text():''}}
-  e.waitUntil(self.registration.showNotification(d.title||${JSON.stringify(co.brand || co.name)},{body:d.body||'',icon:${JSON.stringify(co.appIcon)},badge:${JSON.stringify(co.appIcon)},tag:d.tag||undefined,renotify:!!d.tag,vibrate:[120,60,120],data:{url:d.url||'${base}'}}));
+        const shell = [base, '/css/customer.css', '/js/customer.js', '/config.js', co.appIcon, co.logo, co.logoFull].filter(Boolean);
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache', 'service-worker-allowed': base });
+        return res.end(`const CACHE='c-shell-${co.id}-2',BASE='${base}',SHELL=${JSON.stringify(shell)};
+const good=r=>r&&r.ok&&r.headers.get('x-ft-app')==='1';
+async function fresh(req){const c=await caches.open(CACHE);try{const r=await fetch(req,{cache:'no-store'});if(good(r)){await c.put(req,r.clone());}return r}catch(e){return null}}
+self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(Promise.all(SHELL.map(u=>fresh(new Request(u)))))});
+self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('c-shell-${co.id}')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
+self.addEventListener('fetch',e=>{const req=e.request,u=new URL(req.url);
+  if(req.method!=='GET'||u.origin!==location.origin||u.pathname.startsWith('/api/')||u.pathname.startsWith('/pay/'))return;
+  const nav=req.mode==='navigate';
+  if(nav&&u.pathname!==BASE&&u.pathname!==BASE+'/')return;
+  const key=nav?new Request(BASE):req;
+  e.respondWith((async()=>{const c=await caches.open(CACHE);const hit=await c.match(key,{ignoreSearch:nav});
+    const net=fresh(key);
+    if(hit){e.waitUntil(net);return hit}
+    const r=await net;return r||new Response('Offline',{status:503})})());
 });
-self.addEventListener('notificationclick',e=>{e.notification.close();const url=(e.notification.data&&e.notification.data.url)||'${base}';
-  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if(c.url.includes('${base}')&&'focus' in c){c.navigate&&c.navigate(url);return c.focus()}}return self.clients.openWindow(url)}));
+self.addEventListener('push',e=>{let d={};try{d=e.data?e.data.json():{}}catch(x){d={title:${JSON.stringify(co.brand || co.name)},body:e.data?e.data.text():''}}
+  e.waitUntil(self.registration.showNotification(d.title||${JSON.stringify(co.brand || co.name)},{body:d.body||'',icon:${JSON.stringify(co.appIcon)},badge:${JSON.stringify(co.appIcon)},tag:d.tag||undefined,renotify:!!d.tag,vibrate:[120,60,120],data:{url:d.url||BASE}}));
+});
+self.addEventListener('notificationclick',e=>{e.notification.close();const url=(e.notification.data&&e.notification.data.url)||BASE;
+  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if(c.url.includes(BASE)&&'focus' in c){c.navigate&&c.navigate(url);return c.focus()}}return self.clients.openWindow(url)}));
 });`);
       }
       if (cm[2]) { const base = (SINGLE ? '' : '/' + co.id) + '/c'; return send(res, 200, { name: co.name, short_name: co.brand || co.name, start_url: base, scope: base, display: 'standalone', background_color: co.theme.nav, theme_color: co.theme.nav, icons: [{ src: co.appIcon, sizes: '1024x1024', type: 'image/png', purpose: 'any' }] }, { 'content-type': 'application/manifest+json' }); }

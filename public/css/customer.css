@@ -255,3 +255,5 @@ a{color:inherit}
 .c-hi>.c-bubbles{z-index:0;opacity:.6}.c-hi>*:not(.c-bubbles){z-index:1}
 .c-stats b{font-size:16px}
 .c-step b{word-break:break-word;padding:0 2px}
+.c-sync{position:fixed;top:calc(62px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:8px;background:#15161a;color:#fff;border-radius:999px;padding:7px 14px 7px 10px;font-size:13px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.c-sync .c-spin{width:16px;height:16px;border-width:2px}

@@ -9,7 +9,7 @@
   const CFG = window.FT_CONFIG || {}, C = window.FT_C || {};
   const CO = (CFG.companies || []).find((c) => c.id === C.co) || (CFG.companies || [])[0] || { id: 'ft', short: 'FT', name: 'Fast Technology Dry Cleaner', brand: 'Fast Technology', theme: {} };
   const BASE = (C.base || '') + '/c';
-  const TK = 'ft-c-session-' + CO.id, LK = 'ft-c-lang';
+  const TK = 'ft-c-session-' + CO.id, LK = 'ft-c-lang', CK = 'ft-c-cache-' + CO.id;
   let token = ''; try { token = localStorage.getItem(TK) || ''; } catch (e) {}
   let me = null, orders = [], tab = 'home', ordTab = 'active', priceCat = '', priceQ = '';
   let lang = ''; try { lang = localStorage.getItem(LK) || ''; } catch (e) {}
@@ -132,7 +132,7 @@
 
   function toast(msg) { const el = $('#ctoast'); el.textContent = msg; el.hidden = false; clearTimeout(el._h); el._h = setTimeout(() => (el.hidden = true), 3000); }
   function sheet(html) { $('#sheetBox').innerHTML = `<div class="c-grab"></div>${html}`; $('#sheet').hidden = false; document.body.classList.add('noscroll'); }
-  function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('noscroll'); stopScan(); clearInterval(payPoll); }
+  function closeSheet() { const was = !$('#sheet').hidden; $('#sheet').hidden = true; document.body.classList.remove('noscroll'); stopScan(); clearInterval(payPoll); if (was && me && me.customer && app.querySelector('.c-nav')) render(); }
   document.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
 
   /* ---------- server ---------- */
@@ -140,8 +140,10 @@
     let r;
     try { r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token } }); }
     catch (e) { throw { message: t('offline') }; }
+    // while Render wakes the server up it answers with its own page, not ours: treat that as "still starting"
+    if (!/json/.test(r.headers.get('content-type') || '') || r.headers.get('x-ft-app') !== '1') throw { message: t('wake'), status: 503 };
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401) { token = ''; try { localStorage.removeItem(TK); } catch (e) {} showSignIn(); throw { message: 'signed out', quiet: true }; }
+    if (r.status === 401) { token = ''; try { localStorage.removeItem(TK); localStorage.removeItem(CK); } catch (e) {} showSignIn(); throw { message: 'signed out', quiet: true }; }
     if (!r.ok) throw { message: j.error || 'Something went wrong', status: r.status, code: j.error };
     return j;
   }
@@ -189,25 +191,44 @@
   const claimFromUrl = () => { const m = /claim=([A-Za-z0-9]{10,40})/.exec(location.hash + location.search); return m ? m[1] : ''; };
   const waitScreen = (msg) => (app.innerHTML = `<div class="c-splash">${logoHtml(true)}<span class="c-spin"></span><p>${esc(msg)}</p></div>`);
   async function loadMe() { me = await api('/api/c/me'); if (me.profile && me.profile.lang && me.profile.lang !== lang) { lang = me.profile.lang; try { localStorage.setItem(LK, lang); } catch (e) {} } document.documentElement.lang = lang; }
+  const saveCache = () => { try { localStorage.setItem(CK, JSON.stringify({ me, orders, at: Date.now() })); } catch (e) {} };
+  function syncing(on) {
+    let el = $('#csync');
+    if (!on) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'csync'; el.className = 'c-sync'; document.body.appendChild(el); }
+    el.innerHTML = `<span class="c-spin"></span>${lang === 'sw' ? 'Inasasisha…' : 'Updating…'}`;
+  }
   async function start() {
     if (!token) return showSignIn();
-    waitScreen(t('loading'));
-    for (let n = 0; n < 30; n++) {
-      try { await loadMe(); break; }
-      catch (e) { if (e.quiet) return; if (e.status === 503 || !e.status) { waitScreen(n > 1 ? t('wake') : t('loading')); await new Promise((r) => setTimeout(r, 3000)); continue; } return showSignIn(e.message); }
-    }
-    if (!me) return;
+    registerSW();
+    let cached = null; try { cached = JSON.parse(localStorage.getItem(CK) || 'null'); } catch (e) {}
     const claim = claimFromUrl();
+    if (cached && cached.me && cached.me.customer && !claim) {
+      // open straight away with what we showed last time, then update quietly
+      me = cached.me; orders = cached.orders || []; lang = (me.profile && me.profile.lang) || lang;
+      const h = (location.hash || '').replace('#', ''); if (['home', 'orders', 'prices', 'me'].includes(h)) tab = h;
+      render(); syncing(true);
+    } else waitScreen(t('loading'));
+    for (let n = 0; ; n++) {
+      try { await loadMe(); break; }
+      catch (e) {
+        if (e.quiet) return syncing(false);
+        if (e.status === 503 || !e.status) { if (!cached || claim) waitScreen(n > 1 ? t('wake') : t('loading')); await new Promise((r) => setTimeout(r, Math.min(3000 + n * 500, 8000))); continue; }
+        syncing(false); return showSignIn(e.message);
+      }
+    }
     if (claim) { try { await post('/api/c/link', { pub: claim }); await loadMe(); toast(t('linked')); } catch (e) { toast(e.message); } history.replaceState(null, '', location.pathname); }
-    if (!me.customer) return showLink();
-    await loadOrders();
+    if (!me.customer) { syncing(false); return showLink(); }
+    try { await loadOrders(); } catch (e) { /* keep cached */ }
+    saveCache(); syncing(false);
     const h = (location.hash || '').replace('#', ''); if (['home', 'orders', 'prices', 'me'].includes(h)) tab = h;
-    render();
+    if ($('#sheet').hidden) render();
     setInterval(() => { if (document.visibilityState === 'visible' && me && me.customer && $('#sheet').hidden) refresh(); }, 45000);
     window.addEventListener('hashchange', () => { const x = location.hash.replace('#', ''); if (['home', 'orders', 'prices', 'me'].includes(x) && x !== tab) { tab = x; render(); } });
   }
+  function registerSW() { try { if ('serviceWorker' in navigator) navigator.serviceWorker.register(BASE + '/sw.js', { scope: BASE }).catch(() => {}); } catch (e) {} }
   async function loadOrders() { const j = await api('/api/c/orders'); orders = j.orders || []; }
-  async function refresh() { try { await Promise.all([loadMe(), loadOrders()]); render(); } catch (e) { /* offline */ } }
+  async function refresh() { try { await Promise.all([loadMe(), loadOrders()]); saveCache(); if ($('#sheet').hidden) render(); } catch (e) { /* offline */ } }
 
   /* ---------- link your account ---------- */
   function showLink(note) {
@@ -447,7 +468,7 @@
       const bd = $('#pfBday').value;
       try { await post('/api/c/profile', { name: $('#pfName').value, address: $('#pfAddr').value, birthday: bd }); await loadMe(); toast(t('saved')); render(); } catch (e) { toast(e.message); b.disabled = false; }
     };
-    $('#soBtn').onclick = async () => { try { await post('/api/c/signout'); } catch (e) {} token = ''; try { localStorage.removeItem(TK); } catch (e) {} showSignIn(); };
+    $('#soBtn').onclick = async () => { try { await post('/api/c/signout'); } catch (e) {} token = ''; try { localStorage.removeItem(TK); localStorage.removeItem(CK); } catch (e) {} showSignIn(); };
   }
 
   /* ---------- notifications ---------- */
@@ -456,7 +477,7 @@
     try {
       if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast(t('notifBlocked'));
       const perm = await Notification.requestPermission(); if (perm !== 'granted') { toast(t('notifBlocked')); return render(); }
-      const reg = await navigator.serviceWorker.register(BASE + '/sw.js', { scope: BASE + '/' });
+      const reg = await navigator.serviceWorker.register(BASE + '/sw.js', { scope: BASE });
       await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(me.push) });
@@ -468,7 +489,7 @@
   async function syncPush() {
     try {
       if (!me || !me.push || !('serviceWorker' in navigator) || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-      const reg = await navigator.serviceWorker.register(BASE + '/sw.js', { scope: BASE + '/' }); await navigator.serviceWorker.ready;
+      const reg = await navigator.serviceWorker.register(BASE + '/sw.js', { scope: BASE }); await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription(); if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(me.push) });
       await post('/api/c/push', { subscription: sub.toJSON() });
     } catch (e) { /* not supported here */ }
