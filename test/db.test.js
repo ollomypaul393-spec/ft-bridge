@@ -49,7 +49,7 @@ test('access rules match the old Claude rules', async () => {
   await d.put('staff', 's2', { name: 'Old', email: 'old@gmail.com', active: false });
   const env = { ADMIN_EMAILS: 'Owner@Gmail.com' };
   assert.equal(roleOf(env, d, { uid: 'g_1', email: 'owner@gmail.com' }), 'admin');
-  assert.equal(roleOf(env, d, { uid: 'g_2', email: 'rebecca@gmail.com' }), 'staff');
+  assert.equal(roleOf(env, d, { uid: 'g_2', email: 'rebecca@gmail.com' }), null); // workers never via Google
   assert.equal(roleOf(env, d, { uid: 'g_3', email: 'old@gmail.com' }), null);
   assert.equal(roleOf(env, d, { uid: 'g_4', email: 'random@gmail.com' }), null);
   const env3 = { ADMIN_EMAILS: ' "Paul.Ollomy@Gmail.com" ; second@shop.co.tz' };

@@ -23,7 +23,7 @@ test('admins and staff are per company', async () => {
   const [F, H] = COMPANIES.map((c) => envFor(env, c));
   assert.equal(roleOf(H, S.get('ht'), { uid: 'g1', email: 'htboss@gmail.com' }), 'admin');
   assert.equal(roleOf(F, S.get('ft'), { uid: 'g1', email: 'htboss@gmail.com' }), null);
-  assert.equal(roleOf(H, S.get('ht'), { uid: 'g2', email: 'neema@gmail.com' }), 'staff');
+  assert.equal(roleOf(H, S.get('ht'), { uid: 'g2', email: 'neema@gmail.com' }), null); // workers never via Google
   assert.equal(roleOf(F, S.get('ft'), { uid: 'g2', email: 'neema@gmail.com' }), null);
   assert.equal(roleOf(F, S.get('ft'), { uid: 'g3', email: 'owner@gmail.com' }), 'admin');
 });

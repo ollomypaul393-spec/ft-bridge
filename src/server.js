@@ -19,6 +19,7 @@ import { buildDailyReport, dayStr, localHM } from './report.js';
 import { nextTicket, pubIndex, validPub, orderPage } from './orderpage.js';
 import { qrPng, qrSvg } from './qr.js';
 import { legalPage } from './legal.js';
+import { openSession, checkSession, revokeSessions, pruneSessions, ipAllowed, noteIpTry, pinState, pinFailed, pinOk, withinHours, logEvent, listEvents, describeChange, forRole, deviceName, clientIp, pinHash, PIN_MAX_TRIES } from './security.js';
 
 const env = process.env;
 const PORT = Number(env.PORT) || 10000;
@@ -73,14 +74,27 @@ function who(req, url) {
   const h = req.headers.authorization || '';
   const t = h.startsWith('Bearer ') ? h.slice(7) : url.searchParams.get('t');
   const p = readToken(env, t);
-  if (!p) return null;
-  const u = docs.get('_users', p.uid) || {};
-  const user = { id: p.uid, uid: p.uid, email: p.email, name: u.name || p.email, picture: u.picture || '' };
-  const mine = rolesFor(user);
+  if (!p || !p.sid) return null;
+  const sess = checkSession(docs, p.sid);
+  if (!sess) return null;
+  let user, mine;
+  if (p.kind === 'staff') {
+    // worker pass: one company, one staff member, role is ALWAYS 'staff' — never admin
+    const c = byId(p.co); const st = c && scopes.get(c.id).get('staff', p.staffId);
+    if (!c || !st || st.active === false || st.locked || st.admin) return { user: { id: p.uid }, mine: [], co: null, role: null, sid: p.sid, kind: 'staff' };
+    user = { id: p.uid, uid: p.uid, email: '', name: st.name, picture: '', staffId: p.staffId };
+    mine = [{ c, role: 'staff' }];
+  } else {
+    const u = docs.get('_users', p.uid) || {};
+    user = { id: p.uid, uid: p.uid, email: p.email, name: u.name || p.email, picture: u.picture || '' };
+    mine = rolesFor(user).filter((x) => x.role === 'admin');
+  }
   const want = String(req.headers['x-company'] || url.searchParams.get('co') || '');
   const sel = mine.find((x) => x.c.id === want) || mine[0] || null;
-  return { user, mine, co: sel ? sel.c : null, role: sel ? sel.role : null };
+  return { user, mine, co: sel ? sel.c : null, role: sel ? sel.role : null, sid: p.sid, kind: p.kind || 'admin' };
 }
+const sessInfo = (req, extra) => ({ device: deviceName(req.headers['user-agent']), ip: clientIp(req), ...extra });
+async function alertAdmins(co, title, body) { try { await notifyAll(ENV.get(co.id), { title, body, tag: 'sec-' + Date.now(), urgent: true }); } catch (e) { /* no devices yet */ } }
 const site = (req) => (env.APP_URL || 'https://' + req.headers.host).replace(/\/$/, '');
 /* optional own web addresses, e.g. COMPANY_DOMAINS="hightechnology.co.tz=ht, fasttechnology.co.tz=ft" */
 const domainCo = (host) => {
@@ -131,10 +145,10 @@ function snapshotFor(c) {
   const D = scopes.get(c.co.id); const colls = {};
   for (const coll of D.collections()) {
     if (coll === 'settings' || coll.startsWith('_')) continue;
-    if (canReadColl(c.role, coll)) colls[coll] = D.list(coll);
+    if (canReadColl(c.role, coll)) colls[coll] = D.list(coll).map((d) => forRole(coll, d, c.role));
     else if (coll === 'reportlog') colls[coll] = D.list(coll).filter((d) => d.id === c.user.id);
   }
-  return { settings: D.get('settings', 'shop'), colls, role: c.role, company: c.co.id };
+  return { settings: forRole('settings', D.get('settings', 'shop'), c.role), colls, role: c.role, company: c.co.id };
 }
 const sse = (res, event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 for (const co of COMPANIES) scopes.get(co.id).on((ev) => {
@@ -144,11 +158,17 @@ for (const co of COMPANIES) scopes.get(co.id).on((ev) => {
       const role = roleIn(co, c.user);
       if (role !== c.role) { c.role = role; if (!role) { sse(c.res, 'revoked', {}); c.res.end(); clients.delete(c); continue; } sse(c.res, 'init', snapshotFor(c)); continue; }
     }
-    if (ev.coll === 'settings' && ev.id === 'shop') { sse(c.res, 'settings', ev.data); continue; }
-    if (canRead(c.role, c.user.id, ev.coll, ev.id)) sse(c.res, 'change', { coll: ev.coll, id: ev.id, data: ev.data });
+    if (ev.coll === 'settings' && ev.id === 'shop') { sse(c.res, 'settings', forRole('settings', ev.data, c.role)); continue; }
+    if (canRead(c.role, c.user.id, ev.coll, ev.id)) sse(c.res, 'change', { coll: ev.coll, id: ev.id, data: forRole(ev.coll, ev.data, c.role) });
   }
 });
 setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 20000).unref();
+// a device signed out (by itself or by the owner) is cut off at once
+docs.on((ev) => {
+  if (ev.coll !== '_sessions' || !(ev.data && ev.data.revoked)) return;
+  for (const c of clients) if (c.sid === ev.id) { sse(c.res, 'revoked', {}); c.res.end(); clients.delete(c); }
+});
+setInterval(() => { if (!dbError) pruneSessions(docs).catch(() => {}); }, 12 * 3600e3).unref();
 
 /* ---------------- daily report (each company separately) ---------------- */
 const dailyBusy = new Set();
@@ -283,24 +303,67 @@ export const server = http.createServer(async (req, res) => {
         let g; try { g = await verifyGoogle(env, b.credential); } catch (e) { return send(res, 401, { error: e.message }); }
         const prev = docs.get('_users', g.id) || {};
         await docs.put('_users', g.id, { ...prev, email: g.email, name: g.name, picture: g.picture, lastSignIn: Date.now(), firstSeen: prev.firstSeen || Date.now() });
-        const mine = rolesFor({ ...g, uid: g.id });
-        if (!mine.length) return send(res, 403, { error: 'not_allowed', email: g.email, name: g.name });
-        return send(res, 200, { token: makeToken(env, g), companies: mine.map((x) => x.c.id) });
+        const mine = rolesFor({ ...g, uid: g.id }).filter((x) => x.role === 'admin');
+        if (!mine.length) {
+          for (const c of COMPANIES) await logEvent(scopes.get(c.id), { type: 'signin', ok: false, who: g.email, how: 'Google', note: 'not an admin', device: deviceName(req.headers['user-agent']), ip: clientIp(req) }).catch(() => {});
+          return send(res, 403, { error: 'not_allowed', email: g.email, name: g.name });
+        }
+        const sid = await openSession(docs, sessInfo(req, { kind: 'admin', uid: g.id, email: g.email, name: g.name, cos: mine.map((x) => x.c.id) }));
+        for (const x of mine) await logEvent(scopes.get(x.c.id), { type: 'signin', ok: true, who: g.name || g.email, email: g.email, how: 'Google (admin)', device: deviceName(req.headers['user-agent']), ip: clientIp(req), sid });
+        return send(res, 200, { token: makeToken(env, g, Date.now(), { kind: 'admin', sid }), companies: mine.map((x) => x.c.id) });
+      }
+
+      // workers: the sign-in screen lists names (no secrets), then the PIN is checked here
+      if (p === '/api/staff-login' && req.method === 'GET') {
+        const co = byId(String(url.searchParams.get('co') || '')) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
+        if (!co) return send(res, 400, { error: 'Choose a shop' });
+        const D = scopes.get(co.id), s = D.get('settings', 'shop') || {};
+        const staff = D.list('staff').filter((x) => x.active !== false && !x.admin && x.pinHash).sort((a, b) => String(a.name).localeCompare(String(b.name)))
+          .map((x) => ({ id: x.id, name: x.name, role: x.role || '', pinLen: +x.pinLen || 0, photo: x.photo && String(x.photo).length < 200000 ? x.photo : '', locked: !!x.locked }));
+        return send(res, 200, { company: co.id, staff, hoursOn: !!(s.secure && s.secure.hoursOn), from: s.secure && s.secure.from, to: s.secure && s.secure.to });
+      }
+      if (p === '/api/auth/pin' && req.method === 'POST') {
+        const b = await readJson(req); const ip = clientIp(req);
+        const co = byId(String(b.co || '')) || domainCo(req.headers.host) || (SINGLE ? COMPANIES[0] : null);
+        if (!co) return send(res, 400, { error: 'Choose a shop' });
+        const D = scopes.get(co.id), stId = String(b.staffId || ''), st0 = stId && D.get('staff', stId), st = st0 ? { ...st0, id: stId } : null;
+        if (!st || st.active === false || st.admin || !st.pinHash) return send(res, 403, { error: 'This name cannot sign in here.' });
+        if (st.locked) return send(res, 403, { error: 'Your account is locked. Ask the owner.' });
+        if (!ipAllowed(ip)) return send(res, 429, { error: 'Too many tries from this device. Wait 10 minutes.' });
+        const ps = pinState(docs, co.id, st.id);
+        if (ps.until && ps.until > Date.now()) return send(res, 423, { error: `Too many wrong PINs. Try again after ${new Date(ps.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Dar_es_Salaam' })}.`, until: ps.until });
+        noteIpTry(ip);
+        if (pinHash(String(b.pin || '')) !== st.pinHash) {
+          const r = await pinFailed(docs, co.id, st.id);
+          await logEvent(D, { type: 'signin', ok: false, who: st.name, staffId: st.id, how: 'PIN', note: r.locked ? 'locked for 15 minutes' : 'wrong PIN', device: deviceName(req.headers['user-agent']), ip });
+          if (r.locked) { alertAdmins(co, '🔐 Too many wrong PINs', `${st.name} — locked for 15 minutes (${deviceName(req.headers['user-agent'])})`); return send(res, 423, { error: `Too many wrong PINs — locked for 15 minutes. The owner has been told.` }); }
+          return send(res, 401, { error: `Wrong PIN — ${r.left} ${r.left === 1 ? 'try' : 'tries'} left`, left: r.left });
+        }
+        if (!withinHours(D.get('settings', 'shop'), st)) {
+          await logEvent(D, { type: 'signin', ok: false, who: st.name, staffId: st.id, how: 'PIN', note: 'outside working hours', device: deviceName(req.headers['user-agent']), ip });
+          return send(res, 403, { error: 'Sign-in is closed outside working hours.' });
+        }
+        await pinOk(docs, co.id, st.id);
+        const uid = `s_${co.id}_${st.id}`;
+        const sid = await openSession(docs, sessInfo(req, { kind: 'staff', uid, co: co.id, staffId: st.id, name: st.name }));
+        await logEvent(D, { type: 'signin', ok: true, who: st.name, staffId: st.id, how: 'PIN', device: deviceName(req.headers['user-agent']), ip, sid });
+        return send(res, 200, { token: makeToken(env, { id: uid }, Date.now(), { kind: 'staff', co: co.id, staffId: st.id, sid }), company: co.id, staffId: st.id, name: st.name });
       }
 
       const w = who(req, url);
       if (!w) return send(res, 401, { error: 'Please sign in again.' });
       const askedCo = String(req.headers['x-company'] || url.searchParams.get('co') || '');
       if (askedCo && w.co && askedCo !== w.co.id && p !== '/api/me') return send(res, 409, { error: 'company_changed' });
-      if (!w.role) return send(res, 403, { error: 'not_allowed', email: w.user.email });
+      if (p === '/api/auth/signout' && req.method === 'POST') { await revokeSessions(docs, (s) => s.id === w.sid, 'self'); return send(res, 200, { ok: true }); }
+      if (!w.role) return send(res, 403, { error: 'not_allowed', email: w.user.email, kind: w.kind });
       const { user, role, co } = w;
       const D = scopes.get(co.id), E = ENV.get(co.id);
 
-      if (p === '/api/me') return send(res, 200, { user: { id: user.id, email: user.email, name: user.name, picture: user.picture }, role, company: publicInfo(co), companies: w.mine.map((x) => ({ ...publicInfo(x.c), role: x.role })), alertsLink: role === 'admin' ? alertsLink(co) : '', db: docs.kind });
+      if (p === '/api/me') return send(res, 200, { kind: w.kind, staffId: user.staffId || '', user: { id: user.id, email: user.email, name: user.name, picture: user.picture }, role, company: publicInfo(co), companies: w.mine.map((x) => ({ ...publicInfo(x.c), role: x.role })), alertsLink: role === 'admin' ? alertsLink(co) : '', db: docs.kind });
 
       if (p === '/api/stream') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-        const c = { res, user, role, co };
+        const c = { res, user, role, co, sid: w.sid };
         clients.add(c); sse(res, 'init', snapshotFor(c));
         req.on('close', () => clients.delete(c));
         return;
@@ -310,11 +373,21 @@ export const server = http.createServer(async (req, res) => {
       if (m) {
         const coll = decodeURIComponent(m[1]), id = decodeURIComponent(m[2]);
         if (!validColl(coll) || !validId(id)) return send(res, 400, { error: 'Bad document path' });
-        if (req.method === 'GET') return canRead(role, user.id, coll, id) ? send(res, 200, { data: D.get(coll, id) }) : send(res, 403, { error: 'forbidden' });
+        if (req.method === 'GET') return canRead(role, user.id, coll, id) ? send(res, 200, { data: forRole(coll, D.get(coll, id), role) }) : send(res, 403, { error: 'forbidden' });
         if (!canWrite(role, user.id, coll, id)) return send(res, 403, { error: 'forbidden', code: 'invalid_argument' });
-        if (req.method === 'PUT') { const b = await readJson(req); await D.put(coll, id, b.data); return send(res, 200, { ok: true }); }
-        if (req.method === 'DELETE') { await D.del(coll, id); return send(res, 200, { ok: true }); }
-        return send(res, 405, { error: 'Method not allowed' });
+        const before = D.get(coll, id);
+        let data = null;
+        if (req.method === 'PUT') { const b = await readJson(req); data = b.data || {};
+          if (coll === 'staff' && role !== 'admin') return send(res, 403, { error: 'forbidden' });
+          if (coll === 'settings' && before) for (const k of ['adminPinHash', 'ownerPhones', 'alertsLink', 'pushDevices', 'reportEmail']) if (data[k] === undefined && before[k] !== undefined && role !== 'admin') data[k] = before[k];
+          await D.put(coll, id, data); }
+        else if (req.method === 'DELETE') await D.del(coll, id);
+        else return send(res, 405, { error: 'Method not allowed' });
+        const ch = describeChange(coll, before, data);
+        if (ch) logEvent(D, { type: 'activity', who: user.name || user.email, role, ...ch, coll, docId: id }).catch(() => {});
+        if (coll === 'staff' && before && data && (data.locked || data.active === false || data.pinHash !== before.pinHash || data.admin !== before.admin))
+          revokeSessions(docs, (s) => s.kind === 'staff' && s.co === co.id && s.staffId === id, user.name).catch(() => {}); // locked, removed or PIN changed: sign them out everywhere
+        return send(res, 200, { ok: true });
       }
 
       if (p === '/api/receipt-image' && req.method === 'POST') {
@@ -324,6 +397,27 @@ export const server = http.createServer(async (req, res) => {
         if (!mm || mm[1].length > 1600000) return send(res, 400, { error: 'Bad picture' });
         await docs.putBlob('rc:' + b.pub, mm[1]);
         return send(res, 200, { ok: true, url: `${siteFor(co, req)}/r/${b.pub}.jpg?v=${Date.now().toString(36)}` });
+      }
+
+      // ---- Security area (admins only) ----
+      if (p.startsWith('/api/security/')) {
+        if (role !== 'admin') return send(res, 403, { error: 'Admins only' });
+        const mineSess = (s) => (s.kind === 'staff' ? s.co === co.id : (s.cos || []).includes(co.id));
+        if (p === '/api/security/overview') {
+          const sessions = docs.list('_sessions').filter((s) => !s.revoked && mineSess(s)).sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))
+            .map((s) => ({ id: s.id, kind: s.kind, name: s.name || s.email, email: s.email || '', staffId: s.staffId || '', device: s.device, ip: s.ip, at: s.at, lastSeen: s.lastSeen, me: s.id === w.sid }));
+          const lockouts = D.list('staff').map((x) => ({ x, st: pinState(docs, co.id, x.id) })).filter(({ st }) => st.until > Date.now() || st.fails > 0)
+            .map(({ x, st }) => ({ staffId: x.id, name: x.name, fails: st.fails || 0, until: st.until || 0 }));
+          return send(res, 200, { sessions, lockouts, signins: listEvents(D, { type: 'signin', limit: 200 }), activity: listEvents(D, { type: 'activity', limit: 300 }), maxTries: PIN_MAX_TRIES });
+        }
+        if (p === '/api/security/revoke' && req.method === 'POST') {
+          const b = await readJson(req);
+          const n = await revokeSessions(docs, (s) => mineSess(s) && (b.all ? s.id !== w.sid && s.kind === 'staff' : b.sid ? s.id === b.sid : b.staffId ? s.kind === 'staff' && s.staffId === b.staffId : false), user.name);
+          await logEvent(D, { type: 'activity', who: user.name, role, action: 'signed out', what: b.all ? 'all worker devices' : b.staffId ? 'a worker on all devices' : 'a device', coll: 'sessions' });
+          return send(res, 200, { ok: true, count: n });
+        }
+        if (p === '/api/security/unlock' && req.method === 'POST') { const b = await readJson(req); await pinOk(docs, co.id, String(b.staffId || '')); return send(res, 200, { ok: true }); }
+        return send(res, 404, { error: 'Not found' });
       }
 
       if (p === '/api/ticket' && req.method === 'POST') { const t = nextTicket(D, co.short); await t.save; return send(res, 200, { ticket: t.ticket }); }

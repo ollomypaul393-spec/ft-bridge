@@ -146,6 +146,7 @@ async function connect(){
   if(!d)return goLocal();
   db=d;mode='cloud';
   try{const u=await window.claude.use('user');userNs=u;if(u){if(typeof u.id==='function')viewerId=await u.id();if(typeof u.me==='function'){const mm=await u.me();if(mm&&mm.avatarUrl&&!String(mm.avatarUrl).startsWith('data:'))meAvatar=mm.avatarUrl}if(typeof u.canEdit==='function'){const a=await u.canEdit();if(a===false)viewerAdmin=false}if(typeof u.can==='function'){const w=await u.can('data.write');if(w===false)canWrite=false}}}catch(e){}
+  if(isWorkerPass()){viewerAdmin=false;portal='staff';me=window.FT_ME.staffId}
   if(!viewerAdmin&&portal==='admin'){portal='locked';saveSession()}
   const need=COLLS.length+1,seen=new Set();let confirmed=false;
   const timer=setTimeout(()=>{if(!confirmed){loadNote='Still connecting to the cloud — what you see may not be up to date yet.';state.ready=true;render()}},10000);
@@ -180,6 +181,8 @@ async function putSettings(s){
 
 /* ================= portals ================= */
 function loadSession(){portal='auto';me=null}
+/* signed in with name + PIN on the server: this device is that worker — the admin side never opens */
+const isWorkerPass=()=>!!(window.FT_STANDALONE&&window.FT_ME&&window.FT_ME.kind==='staff');
 function saveSession(){}
 const inAdmin=()=>portal==='admin'&&viewerAdmin;
 const branchById=id=>S().branches.find(b=>b.id===id);
@@ -384,6 +387,7 @@ function render(){
   if(r!==lastRoute){RESET.forEach(f=>f(r));lastRoute=r;const g=groupOf(r);if(g&&collapsed.has(g.k)){collapsed.delete(g.k);saveCollapsed()}document.body.classList.remove('drawer')}
   const v=$('#view');
   if(!state.ready){renderChrome();v.innerHTML='<div class="empty">Loading shop data…</div>';return}
+  if(isWorkerPass()){viewerAdmin=false;me=window.FT_ME.staffId;portal='staff';if(!meStaff()){window.ftStaffOut('Your staff profile is not active. Ask the owner.');return}}
   if(portal==='auto'||(isLocked()&&viewerAdmin&&!myLink())){portal=viewerAdmin&&!myLink()?'admin':'locked'}
   if(portal==='admin'&&!viewerAdmin)portal='locked';
   if(portal==='staff'&&!meStaff())portal='locked';
@@ -481,8 +485,8 @@ function wrongPin(msg){
   if(navigator.vibrate)try{navigator.vibrate(120)}catch(e){}
 }
 async function lockTry(){return lockCheck(true)}
-function backToAdmin(){previewing=false;portal='admin';me=null;closeModal();document.body.classList.remove('drawer');location.hash='#dashboard';render();toast('Back in admin')}
-function lockNow(){if(previewing||(viewerAdmin&&!myLink())){backToAdmin();return}portal='locked';me=null;lockPin='';closeModal();document.body.classList.remove('drawer');location.hash='';render()}
+function backToAdmin(){if(isWorkerPass())return;previewing=false;portal='admin';me=null;closeModal();document.body.classList.remove('drawer');location.hash='#dashboard';render();toast('Back in admin')}
+function lockNow(){if(isWorkerPass()){window.ftStaffOut('Locked — tap your name to continue');return}if(previewing||(viewerAdmin&&!myLink())){backToAdmin();return}portal='locked';me=null;lockPin='';closeModal();document.body.classList.remove('drawer');location.hash='';render()}
 setInterval(()=>{if(portal==='staff'&&!previewing&&state.ready&&Date.now()-lastAct>IDLE_MIN*60000){lockNow()}},30000);
 ['pointerdown','keydown','touchstart','wheel'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now()},{passive:true}));
 

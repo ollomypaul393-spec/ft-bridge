@@ -53,21 +53,87 @@
     .map(([k, x, y, s, d]) => `<span class="ftfloat" style="left:${x}%;top:${y}%;width:${s}px;height:${s}px;animation-delay:-${d}s">${ico(k)}</span>`).join('');
   const sideHtml = (c) => `<div class="ftauth-side">${c.logoFull ? `<img class="ftside-logo" src="${esc(c.logoFull)}" alt="">` : `<div class="ftside-mark">${esc(c.short)}</div>`}
     <h2>${brandHtml(c)}</h2><p class="ftside-tag">${esc(c.tagline || 'Dry cleaning, washing and ironing.')}</p>
-    <ul><li>${ico('shirt')}<span>Orders, tickets and QR receipts</span></li><li>${ico('spark')}<span>Payments and daily reports</span></li><li>${ico('hanger')}<span>Staff sign in once, then use a PIN</span></li></ul></div>`;
-  const footHtml = (c) => `<div class="ftauth-foot">🔒 Secure sign-in with Google · ${esc(c.name)} · Dodoma</div>`;
+    <ul><li>${ico('shirt')}<span>Orders, tickets and QR receipts</span></li><li>${ico('spark')}<span>Payments and daily reports</span></li><li>${ico('hanger')}<span>Staff sign in with their name and PIN</span></li></ul></div>`;
+  const footHtml = (c) => `<div class="ftauth-foot">🔒 Secure sign-in · ${esc(c.name)} · Dodoma</div>`;
   box.innerHTML = `<div class="ftauth-bg">${floaters}</div><div class="ftauth-wrap"><div id="ftAuthSide">${sideHtml(window.FT_CO)}</div><div class="ftauth-card"><div id="ftAuthHead">${cardHead(window.FT_CO)}</div><div id="ftAuthBody"><div class="ftauth-wait"><span class="ftauth-spin"></span>Loading…</div></div></div></div><div id="ftAuthFoot">${footHtml(window.FT_CO)}</div>`;
   const mount = () => { if (!box.isConnected) document.body.appendChild(box); };
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
-  const body = (h) => { mount(); box.classList.remove('gone'); document.getElementById('ftAuthBody').innerHTML = h; };
+  const body = (h) => { mount(); box.classList.remove('gone', 'pinmode'); document.getElementById('ftAuthBody').innerHTML = h; };
 
-  function showSignIn(note) {
-    body(`<h2 class="ftauth-h">Welcome 👋</h2><p class="ftauth-msg">Sign in to open the shop</p>${note ? `<p class="ftauth-err">${esc(note)}</p>` : ''}<div id="gbtn"></div>
-      <div class="ftauth-steps"><div><b>1</b><span>Sign in with Google<small>once on this device</small></span></div><div><b>2</b><span>Enter your PIN<small>every time after</small></span></div></div>`);
+  /* ---------------- sign-in: workers tap their name + PIN; admins use Google ---------------- */
+  const shopCo = () => LOCK || coId || (COS.length === 1 ? COS[0].id : '');
+  const initials = (n) => String(n || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  let staffList = [], pinFor = null, pinTyped = '', pinBusy = false;
+  function showSignIn(note) { return shopCo() ? showStaffPicker(note) : showShopChooser(note); }
+  function showShopChooser(note) {
+    body(`<h2 class="ftauth-h">Choose your shop</h2>${note ? `<p class="ftauth-err">${esc(note)}</p>` : ''}<div class="copick">${COS.map((c) => `<button class="coopt" data-co="${esc(c.id)}" style="--c1:${esc(c.theme.nav)};--c2:${esc(c.theme.accent)}"><span class="cologo${c.logo ? ' img' : ''}">${c.logo ? `<img src="${esc(c.logo)}" alt="">` : esc(c.short)}</span><span><b>${esc(c.name)}</b></span></button>`).join('')}</div>`);
+    document.querySelectorAll('.coopt').forEach((b) => (b.onclick = () => { coId = b.dataset.co; try { localStorage.setItem('ft-company', coId); } catch (e) {} rebrand(coOf(coId)); showStaffPicker(); }));
+  }
+  function rebrand(c) { applyTheme(c); const h = document.getElementById('ftAuthHead'); if (h) h.innerHTML = cardHead(c); const sd = document.getElementById('ftAuthSide'); if (sd) sd.innerHTML = sideHtml(c); const ft = document.getElementById('ftAuthFoot'); if (ft) ft.innerHTML = footHtml(c); }
+  const adminLink = () => `<button class="ftauth-link" id="toAdmin">Admin sign-in</button>${!LOCK && COS.length > 1 ? ' · <button class="ftauth-link" id="toShops">Change shop</button>' : ''}`;
+  function wireLinks() { const a = document.getElementById('toAdmin'); if (a) a.onclick = () => showAdmin(); const s2 = document.getElementById('toShops'); if (s2) s2.onclick = () => { coId = ''; try { localStorage.removeItem('ft-company'); } catch (e) {} showShopChooser(); }; }
+  async function showStaffPicker(note) {
+    pinFor = null; pinTyped = '';
+    for (let n = 0; ; n++) {
+      try {
+        const r = await fetch('/api/staff-login?co=' + encodeURIComponent(shopCo()));
+        if (r.status === 503 || r.status === 502) throw { wake: true };
+        const j = await r.json(); staffList = j.staff || [];
+        break;
+      } catch (e) { showWaking(n); await new Promise((r) => setTimeout(r, 3000)); }
+    }
+    body(`<h2 class="ftauth-h">Who's working? 👋</h2><p class="ftauth-msg">Tap your name, then enter your PIN</p>${note ? `<p class="ftauth-err">${esc(note)}</p>` : ''}
+      ${staffList.length ? `<div class="stpick">${staffList.map((x) => `<button class="stopt" data-id="${esc(x.id)}" ${x.locked ? 'disabled' : ''}><span class="stav">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : esc(initials(x.name))}</span><b>${esc(x.name)}</b><small>${esc(x.locked ? 'Locked' : x.role)}</small></button>`).join('')}</div>`
+        : `<p class="ftauth-msg">No workers can sign in yet. The owner adds staff with a PIN on the Staff page.</p>`}
+      <p class="ftauth-small">${adminLink()}</p>`);
+    document.querySelectorAll('.stopt').forEach((b) => (b.onclick = () => showPin(staffList.find((x) => x.id === b.dataset.id))));
+    wireLinks();
+  }
+  function pinDots() { const n = (pinFor && pinFor.pinLen) || Math.max(4, pinTyped.length); return Array.from({ length: n }, (_, i) => `<i class="${i < pinTyped.length ? 'f' : ''}"></i>`).join(''); }
+  function showPin(x, note) {
+    if (!x) return; pinFor = x; pinTyped = '';
+    body(`<div class="stav big">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : esc(initials(x.name))}</div><h2 class="ftauth-h">${esc(x.name)}</h2><p class="ftauth-msg">Enter your PIN</p>
+      <div class="ftdots" id="ftDots">${pinDots()}</div><p class="ftauth-err" id="pinErr">${note ? esc(note) : ''}</p>
+      <div class="ftpad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => `<button data-k="${k}">${k}</button>`).join('')}<button data-k="back" class="ftpad-sm">Back</button><button data-k="0">0</button><button data-k="del" class="ftpad-sm" aria-label="Delete">⌫</button></div>
+      ${x.pinLen ? '' : '<button class="ftauth-go" id="pinGo">Enter</button>'}`);
+    box.classList.add('pinmode');
+    document.querySelectorAll('.ftpad button').forEach((b) => (b.onclick = () => pinKey(b.dataset.k)));
+    const g = document.getElementById('pinGo'); if (g) g.onclick = () => pinSubmit(true);
+  }
+  function pinKey(k) {
+    if (pinBusy || !pinFor) return;
+    if (k === 'back') return showStaffPicker();
+    if (k === 'del') pinTyped = pinTyped.slice(0, -1); else if (pinTyped.length < 8) pinTyped += k;
+    const d = document.getElementById('ftDots'); if (d) d.innerHTML = pinDots();
+    const e = document.getElementById('pinErr'); if (e && k !== 'del') e.textContent = '';
+    if (pinFor.pinLen && pinTyped.length === pinFor.pinLen) pinSubmit();
+  }
+  document.addEventListener('keydown', (e) => { if (!pinFor || box.classList.contains('gone')) return; if (/^[0-9]$/.test(e.key)) pinKey(e.key); else if (e.key === 'Backspace') pinKey('del'); else if (e.key === 'Enter') pinSubmit(true); });
+  async function pinSubmit(force) {
+    if (pinBusy || !pinFor || pinTyped.length < 4) { if (force) { const e = document.getElementById('pinErr'); if (e) e.textContent = 'The PIN has at least 4 digits'; } return; }
+    pinBusy = true; const typed = pinTyped;
+    try {
+      const r = await fetch('/api/auth/pin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ co: shopCo(), staffId: pinFor.id, pin: typed }) });
+      const j = await r.json().catch(() => ({}));
+      pinBusy = false;
+      if (r.ok) { token = j.token; coId = j.company; try { localStorage.setItem(TK, token); localStorage.setItem('ft-company', coId); } catch (e) {} pinFor = null; body('<div class="ftauth-wait"><span class="ftauth-spin"></span>Opening…</div>'); return start(); }
+      pinTyped = ''; const d = document.getElementById('ftDots'); if (d) { d.innerHTML = pinDots(); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); }
+      if (navigator.vibrate) try { navigator.vibrate(120); } catch (e) {}
+      if (r.status === 423 || r.status === 403) return showStaffPicker(j.error);
+      const e = document.getElementById('pinErr'); if (e) e.textContent = j.error || 'Wrong PIN';
+    } catch (e) { pinBusy = false; pinTyped = ''; const er = document.getElementById('pinErr'); if (er) er.textContent = 'No connection. Try again.'; const d = document.getElementById('ftDots'); if (d) d.innerHTML = pinDots(); }
+  }
+  function showAdmin(note) {
+    pinFor = null;
+    body(`<h2 class="ftauth-h">Admin sign-in</h2><p class="ftauth-msg">Owners and admins sign in with their Google email</p>${note ? `<p class="ftauth-err">${esc(note)}</p>` : ''}<div id="gbtn"></div>
+      <p class="ftauth-small"><button class="ftauth-link" id="toStaff">← Back to staff sign-in</button></p>`);
+    document.getElementById('toStaff').onclick = () => showSignIn();
     renderGoogle();
   }
   function showDenied(email) {
-    body(`<h2 class="ftauth-h">Not on the staff list</h2><p class="ftauth-email">${esc(email || '')}</p><p class="ftauth-msg">Ask the owner to add this Gmail to your staff profile, then sign in again.</p><div id="gbtn"></div>`);
-    renderGoogle();
+    body(`<h2 class="ftauth-h">Not an admin</h2><p class="ftauth-email">${esc(email || '')}</p><p class="ftauth-msg">Email sign-in is only for the owner and admins. Workers sign in with their name and PIN.</p>
+      <p class="ftauth-small"><button class="ftauth-link" id="toStaff">← Staff sign-in</button></p>`);
+    document.getElementById('toStaff').onclick = () => showSignIn();
   }
   function showWaking(n) {
     body(`<div class="ftauth-wait"><span class="ftauth-spin"></span>${n > 2 ? 'Waking up — this can take up to a minute…' : 'Loading…'}</div>`);
@@ -87,10 +153,10 @@
       const r = await fetch('/api/auth/google', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ credential: resp.credential }) });
       const j = await r.json().catch(() => ({}));
       if (r.status === 403 && j.error === 'not_allowed') return showDenied(j.email);
-      if (!r.ok) return showSignIn(j.error || 'Sign-in failed. Please try again.');
+      if (!r.ok) return showAdmin(j.error || 'Sign-in failed. Please try again.');
       token = j.token; try { localStorage.setItem(TK, token); } catch (e) {}
       start();
-    } catch (e) { showSignIn('No internet connection. Please try again.'); }
+    } catch (e) { showAdmin('No internet connection. Please try again.'); }
   }
 
   /* ---------------- talking to the server ---------------- */
@@ -106,7 +172,8 @@
     return j;
   }
   function signOut(note) {
-    token = ''; try { localStorage.removeItem(TK); } catch (e) {}
+    if (token) fetch('/api/auth/signout', { method: 'POST', headers: { authorization: 'Bearer ' + token } }).catch(() => {});
+    token = ''; try { localStorage.removeItem(TK); if (note) sessionStorage.setItem('ft-note', note); } catch (e) {}
     try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) {}
     if (me) { location.reload(); return; }
     showSignIn(note);
@@ -120,10 +187,12 @@
   }
   window.ftSwitchCompany = (id) => { try { localStorage.setItem('ft-company', id); } catch (e) {} if (CFG.lockCompany) return; location.href = '/' + id; };
   window.ftSignOutNow = () => signOut();
-  window.ftSignOut = () => { if (confirm('Sign out of this device? You will need to sign in with Google again.')) signOut(); };
+  window.ftSignOut = () => { if (confirm('Sign out of this device?')) signOut(); };
+  /* a worker locking the screen / stepping away: back to the name list */
+  window.ftStaffOut = (note) => signOut(note || '');
 
   async function start() {
-    if (!token) return showSignIn();
+    if (!token) { let note = ''; try { note = sessionStorage.getItem('ft-note') || ''; sessionStorage.removeItem('ft-note'); } catch (e) {} return showSignIn(note); }
     for (let n = 0; ; n++) {
       try {
         me = await api('/api/me');

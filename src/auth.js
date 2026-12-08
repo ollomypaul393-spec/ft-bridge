@@ -24,8 +24,9 @@ export function adminEmails(env) {
   return String(env.ADMIN_EMAILS || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase().replace(/^["']|["']$/g, '')).filter((x) => x.includes('@'));
 }
 
-export function makeToken(env, user, now = Date.now()) {
-  const body = b64u(JSON.stringify({ uid: user.id, email: user.email, iat: now, exp: now + YEAR }));
+/** extra: { kind: 'admin' | 'staff' | 'customer', sid, co, staffId } — every pass is tied to one device session */
+export function makeToken(env, user, now = Date.now(), extra = {}) {
+  const body = b64u(JSON.stringify({ uid: user.id, email: user.email || '', iat: now, exp: now + YEAR, ...extra }));
   const sig = crypto.createHmac('sha256', env.SESSION_SECRET).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
@@ -58,17 +59,15 @@ export function roleOf(env, docs, user) {
   if (!user) return null;
   const email = sameEmail(user.email);
   if (email.includes('@') && adminEmails(env).some((a) => sameEmail(a) === email)) return 'admin';
-  const staff = docs.list('staff').filter((s) => s.active !== false);
+  // Google / email sign-in is for admins only. Workers sign in with their name + PIN (a separate worker pass).
+  const staff = docs.list('staff').filter((s) => s.active !== false && !s.locked);
   const me = email.includes('@') ? staff.find((s) => s.email && sameEmail(s.email) === email) : null;
-  if (me) return me.admin === true ? 'admin' : 'staff'; // admins can be made on the Staff page (tick "Admin")
-  const link = docs.get('links', user.uid || user.id);
-  if (link && staff.some((s) => s.id === link.staffId)) return 'staff';
-  return null;
+  return me && me.admin === true ? 'admin' : null; // admins can be made on the Staff page (tick "Admin")
 }
 
 /* ---- rules (same as the app had in Claude) ---- */
-const ADMIN_READ = new Set(['staffpay', 'expenses', 'invoices', 'reportlog']);
-const ADMIN_WRITE = new Set(['settings', 'staff', 'staffpay', 'expenses', 'invoices', 'accounts', 'promos', 'suppliers', 'links', 'reportlog']);
+const ADMIN_READ = new Set(['staffpay', 'expenses', 'invoices', 'reportlog', 'cameras']);
+const ADMIN_WRITE = new Set(['settings', 'staff', 'staffpay', 'expenses', 'invoices', 'accounts', 'promos', 'suppliers', 'links', 'reportlog', 'cameras']);
 const OWN_DOC = new Set(['links', 'reportlog']); // a worker may write their own document here
 
 export const validColl = (c) => typeof c === 'string' && /^[a-z][a-z0-9_-]{0,40}$/i.test(c);
