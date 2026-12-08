@@ -108,7 +108,7 @@ ONCHANGE.add('pr-month');
 IN['pr-month']=e=>{if(e.value){prMonth=e.value;render()}};
 
 /* ---------- Access & portals ---------- */
-VIEWS.access=()=>{
+VIEWS.accessOld=()=>{
   if(!inAdmin())return adminOnly();
   const s=S();const P=(a,b)=>`<td class="num ${a?'yes':'no'}">${a?'✓':'—'}</td><td class="num ${b?'yes':'no'}">${b?'✓':'—'}</td>`;
   return `<div class="grid g2" style="align-items:start">

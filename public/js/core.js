@@ -58,6 +58,7 @@ const ICON={
  suppliers:'<path d="M2 21V10l6 3v-3l6 3V4h4l2 4v13z"/>',
  pnl:'<path d="M3 18l6-6 4 4 6-6 2 2V6h-6l2 2-4 4-4-4-8 8zM3 20h18v2H3z"/>',
  payroll:'<path d="M4 5h14a2 2 0 0 1 2 2v1h-6a4 4 0 0 0 0 8h6v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm10 5h8v4h-8a2 2 0 0 1 0-4z"/>',
+ camera:'<path d="M4 7h3l2-2.5h6L17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm8 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/>',
  access:'<path d="M7 10V7a5 5 0 0 1 10 0v3h2v11H5V10zm2 0h6V7a3 3 0 0 0-6 0z"/>',
  myday:'<path d="M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm-1-6h2v4h-2zm0 18h2v4h-2zM1 11h4v2H1zm18 0h4v2h-4zM4.2 5.6l1.4-1.4 2.8 2.8L7 8.4zm11.4 11.4 1.4-1.4 2.8 2.8-1.4 1.4zM4.2 18.4l2.8-2.8 1.4 1.4-2.8 2.8zM15.6 7l2.8-2.8 1.4 1.4L17 8.4z"/>',
  menu:'<path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/>',
@@ -128,8 +129,8 @@ const VIEWS={},AFTER={},MODALS={},ACT={},IN={},ONCHANGE=new Set(),FORM_ROUTES=ne
 const LIVE_MODALS=new Set(['order','customer','invoice','account','receipt']);
 
 /* ================= state & storage ================= */
-const COLLS=['reportlog','spotchecks','links','customers','orders','expenses','supplies','deliveries','staff','staffpay','attendance','promos','accounts','invoices','issues','suppliers','profiles','messages','homejobs','refunds','closings','safedrops','drawers'];
-const ADMIN_READ=new Set(['expenses','staffpay','invoices']);
+const COLLS=['reportlog','spotchecks','links','customers','orders','expenses','supplies','deliveries','staff','staffpay','attendance','promos','accounts','invoices','issues','suppliers','profiles','messages','homejobs','refunds','closings','safedrops','drawers','cameras'];
+const ADMIN_READ=new Set(['expenses','staffpay','invoices','cameras']);
 const state={settings:null,ready:false};COLLS.forEach(c=>state[c]=[]);
 let db=null,mode='loading',canWrite=true,loadNote='',viewerAdmin=true,portal='admin',me=null,viewerId=null,userNs=null,meAvatar='';const profCache={};
 const LS='drycleaning-manager-v1';
@@ -139,7 +140,7 @@ function goLocal(){
   mode='local';let d={};try{d=JSON.parse(localStorage.getItem(LS))||{}}catch(e){}
   COLLS.forEach(c=>state[c]=d[c]||[]);state.settings=d.settings||null;state.ready=true;render();
 }
-const QUERIES={orders:c=>c.orderBy('createdAt','desc').limit(1000),customers:c=>c.orderBy('name').limit(1000),expenses:c=>c.orderBy('date','desc').limit(1000),supplies:c=>c.orderBy('name').limit(500),deliveries:c=>c.orderBy('date','desc').limit(500),staff:c=>c.orderBy('name').limit(200),staffpay:c=>c.limit(200),attendance:c=>c.orderBy('date','desc').limit(62),promos:c=>c.limit(300),accounts:c=>c.orderBy('name').limit(500),invoices:c=>c.orderBy('date','desc').limit(1000),issues:c=>c.orderBy('createdAt','desc').limit(500),suppliers:c=>c.orderBy('name').limit(300),profiles:c=>c.limit(300),messages:c=>c.orderBy('at','desc').limit(200),homejobs:c=>c.orderBy('date','desc').limit(500),refunds:c=>c.orderBy('createdAt','desc').limit(500),closings:c=>c.orderBy('date','desc').limit(400),safedrops:c=>c.orderBy('at','desc').limit(500),drawers:c=>c.limit(50),links:c=>c.limit(500),reportlog:c=>c.limit(200),spotchecks:c=>c.orderBy('requestedAt','desc').limit(300)};
+const QUERIES={cameras:c=>c.limit(100),orders:c=>c.orderBy('createdAt','desc').limit(1000),customers:c=>c.orderBy('name').limit(1000),expenses:c=>c.orderBy('date','desc').limit(1000),supplies:c=>c.orderBy('name').limit(500),deliveries:c=>c.orderBy('date','desc').limit(500),staff:c=>c.orderBy('name').limit(200),staffpay:c=>c.limit(200),attendance:c=>c.orderBy('date','desc').limit(62),promos:c=>c.limit(300),accounts:c=>c.orderBy('name').limit(500),invoices:c=>c.orderBy('date','desc').limit(1000),issues:c=>c.orderBy('createdAt','desc').limit(500),suppliers:c=>c.orderBy('name').limit(300),profiles:c=>c.limit(300),messages:c=>c.orderBy('at','desc').limit(200),homejobs:c=>c.orderBy('date','desc').limit(500),refunds:c=>c.orderBy('createdAt','desc').limit(500),closings:c=>c.orderBy('date','desc').limit(400),safedrops:c=>c.orderBy('at','desc').limit(500),drawers:c=>c.limit(50),links:c=>c.limit(500),reportlog:c=>c.limit(200),spotchecks:c=>c.orderBy('requestedAt','desc').limit(300)};
 async function connect(){
   if(!window.claude||typeof window.claude.use!=='function')return goLocal();
   let d=null;try{d=await window.claude.use('db')}catch(e){}
@@ -304,9 +305,9 @@ function receiptText(o){
 }
 
 /* ================= navigation ================= */
-const PAGE_LABEL={reportlog:'Report log',spotchecks:'Spot checks',whatsapp:'WhatsApp & alerts',messages:'Messages',inout:'IN / OUT tracking',notifications:'Notifications',dispatch:'Dispatch',overdue:'Overdue dispensing',home:'Home services',packager:'Packager',tracking:'Tracking',lipa:'Lipa payments',refunds:'Refunds',ridercash:'Rider cash',closeday:'Close day',safe:'Branch safe',profile:'My profile',branches:'Branches',
-'my-day':'Reception',dashboard:'Dashboard',reports:'Reports','new-order':'New order',orders:'Orders',production:'Production board',delivery:'Pickup & delivery',issues:'Issues & claims',customers:'Customers',loyalty:'Loyalty programme',promotions:'Promotions',campaigns:'Campaigns',prices:'Services & prices',inventory:'Inventory',suppliers:'Suppliers',accounts:'Corporate accounts',invoices:'Invoices',payments:'Payments & cash-up',debtors:'Debtors',expenses:'Expenses',pnl:'Profit & loss',staff:'Staff & attendance',payroll:'Payroll',access:'Access & portals',settings:'Shop settings'};
-const PAGE_ICON={reportlog:'reportlog',spotchecks:'spot',whatsapp:'wa',messages:'messages',inout:'inout',notifications:'bell',dispatch:'dispatch',overdue:'overdue',home:'home',packager:'packager',tracking:'tracking',lipa:'lipa',refunds:'refunds',ridercash:'ridercash',closeday:'closeday',safe:'safe',profile:'profile',branches:'branches','my-day':'myday',dashboard:'dashboard',reports:'reports','new-order':'plus',orders:'orders',production:'production',delivery:'delivery',issues:'issues',customers:'customers',loyalty:'loyalty',promotions:'promotions',campaigns:'campaigns',prices:'prices',inventory:'inventory',suppliers:'suppliers',accounts:'corporate',invoices:'invoice',payments:'payments',debtors:'debtors',expenses:'expenses',pnl:'pnl',staff:'staff',payroll:'payroll',access:'access',settings:'settings'};
+const PAGE_LABEL={access:'Security',cameras:'Cameras',reportlog:'Report log',spotchecks:'Spot checks',whatsapp:'WhatsApp & alerts',messages:'Messages',inout:'IN / OUT tracking',notifications:'Notifications',dispatch:'Dispatch',overdue:'Overdue dispensing',home:'Home services',packager:'Packager',tracking:'Tracking',lipa:'Lipa payments',refunds:'Refunds',ridercash:'Rider cash',closeday:'Close day',safe:'Branch safe',profile:'My profile',branches:'Branches',
+'my-day':'Reception',dashboard:'Dashboard',reports:'Reports','new-order':'New order',orders:'Orders',production:'Production board',delivery:'Pickup & delivery',issues:'Issues & claims',customers:'Customers',loyalty:'Loyalty programme',promotions:'Promotions',campaigns:'Campaigns',prices:'Services & prices',inventory:'Inventory',suppliers:'Suppliers',accounts:'Corporate accounts',invoices:'Invoices',payments:'Payments & cash-up',debtors:'Debtors',expenses:'Expenses',pnl:'Profit & loss',staff:'Staff & attendance',payroll:'Payroll',access:'Security',settings:'Shop settings'};
+const PAGE_ICON={cameras:'camera',reportlog:'reportlog',spotchecks:'spot',whatsapp:'wa',messages:'messages',inout:'inout',notifications:'bell',dispatch:'dispatch',overdue:'overdue',home:'home',packager:'packager',tracking:'tracking',lipa:'lipa',refunds:'refunds',ridercash:'ridercash',closeday:'closeday',safe:'safe',profile:'profile',branches:'branches','my-day':'myday',dashboard:'dashboard',reports:'reports','new-order':'plus',orders:'orders',production:'production',delivery:'delivery',issues:'issues',customers:'customers',loyalty:'loyalty',promotions:'promotions',campaigns:'campaigns',prices:'prices',inventory:'inventory',suppliers:'suppliers',accounts:'corporate',invoices:'invoice',payments:'payments',debtors:'debtors',expenses:'expenses',pnl:'pnl',staff:'staff',payroll:'payroll',access:'access',settings:'settings'};
 const ADMIN_GROUPS=[
  {k:'overview',label:'Overview',icon:'g_home',items:['dashboard','my-day','messages','inout','notifications','reports','reportlog','spotchecks']},
  {k:'orders',label:'Orders & fulfilment',icon:'g_hanger',items:['new-order','orders','production','dispatch','overdue','delivery','home','packager','tracking','issues']},
@@ -314,7 +315,7 @@ const ADMIN_GROUPS=[
  {k:'catalog',label:'Catalog & inventory',icon:'g_book',items:['prices','inventory','suppliers']},
  {k:'corporate',label:'Corporate invoicing',icon:'g_case',items:['accounts','invoices']},
  {k:'finance',label:'Finance',icon:'g_bank',items:['payments','lipa','refunds','ridercash','closeday','safe','debtors','expenses','pnl']},
- {k:'admin',label:'Staff & admin',icon:'g_shield',items:['staff','payroll','branches','whatsapp','access','settings','profile']}
+ {k:'admin',label:'Staff & admin',icon:'g_shield',items:['staff','payroll','branches','whatsapp','access','cameras','settings','profile']}
 ];
 const STAFF_GROUPS=[
  {k:'overview',label:'Overview',icon:'g_home',items:['my-day','messages','inout','notifications','reports']},
