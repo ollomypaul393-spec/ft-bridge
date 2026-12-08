@@ -111,7 +111,7 @@ const siteFor = (co, req) => (env['APP_URL_' + co.id.toUpperCase()] || env.APP_U
 const alertsPath = (c) => (env.ALERTS_KEY && env.ALERTS_KEY.length >= 16 ? `/alerts/${env.ALERTS_KEY}${c.prefix && !SINGLE ? '-' + c.id : ''}` : null);
 const alertsLink = (c) => (alertsPath(c) && env.APP_URL ? env.APP_URL.replace(/\/$/, '') + alertsPath(c) : '');
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.apk': 'application/vnd.android.package-archive', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 /* the app page, already in the right company's name, logo and colours (for home-screen installs and link previews) */
 function serveIndex(res, co) {
   let html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
@@ -137,7 +137,7 @@ function serveStatic(res, pathname) {
   let rel = decodeURIComponent(pathname); if (rel === '/' || rel === '') rel = '/index.html';
   const file = path.normalize(path.join(PUBLIC, rel));
   if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return false;
-  res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin' });
+  res.writeHead(200, { ...(file.endsWith('.apk') ? { 'content-disposition': `attachment; filename="${path.basename(file)}"` } : {}), 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin' });
   fs.createReadStream(file).pipe(res); return true;
 }
 
@@ -260,6 +260,15 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 200, brandify(html, co), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=600' });
     }
 
+    // Android app: proves to Android that the APK belongs to this website (opens full screen, no address bar)
+    if (p === '/.well-known/assetlinks.json') {
+      let info = {}; try { info = JSON.parse(fs.readFileSync(path.join(PUBLIC, 'apk', 'info.json'), 'utf8')); } catch (e) { /* no app built yet */ }
+      const fps = [info.sha256, ...String(env.ANDROID_SHA256 || '').split(/[,\s]+/)].filter((x) => /^[0-9A-F:]{95}$/i.test(String(x || '')));
+      const pkgs = COMPANIES.map((c) => info[c.id]).filter(Boolean);
+      return send(res, 200, fps.length ? pkgs.map((pkg) => ({ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: pkg, sha256_cert_fingerprints: fps } })) : []);
+    }
+    // short download link: /app → this shop's Android app
+    { const am = /^\/(?:(ft|ht)\/)?app\/?$/.exec(p); if (am) { const c = byId(am[1]) || domainCo(req.headers.host) || COMPANIES[0]; res.writeHead(302, { location: `/apk/${c.id === 'ht' ? 'high' : 'fast'}-technology.apk` }); return res.end(); } }
     if (p === '/qr/sample.png' || p === '/qr/sample.svg') { // sample picture for Meta's template review / the preview
       const link = `${site(req)}/o/sample`;
       if (p.endsWith('.png')) { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); return res.end(qrPng(link)); }
