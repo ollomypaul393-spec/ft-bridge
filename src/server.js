@@ -458,6 +458,17 @@ self.addEventListener('notificationclick',e=>{e.notification.close();const url=(
       const renew = w.kind === 'admin' && w.tok && Date.now() - (+w.tok.iat || 0) > 7 * 86400e3 ? makeToken(env, { id: w.tok.uid, email: w.tok.email }, Date.now(), { kind: 'admin', sid: w.sid }) : undefined;
       if (p === '/api/me') return send(res, 200, { renew, kind: w.kind, staffId: user.staffId || '', user: { id: user.id, email: user.email, name: user.name, picture: user.picture }, role, company: publicInfo(co), companies: w.mine.map((x) => ({ ...publicInfo(x.c), role: x.role })), alertsLink: role === 'admin' ? alertsLink(co) : '', db: docs.kind });
 
+      // shop side mobile money: send a PIN prompt to the customer's phone (Snippe)
+      if (p === '/api/shop/pay' && req.method === 'POST') {
+        const b = await readJson(req);
+        const by = user.name || user.email || (role === 'admin' ? 'Admin' : 'Staff');
+        try { return send(res, 200, { ok: true, ...(await custHandle.shopPay(co, req, { orderId: b.orderId, phone: b.phone, amount: b.amount, by })) }); }
+        catch (e) { return send(res, 400, { error: e.message }); }
+      }
+      const spm = /^\/api\/shop\/pay\/([A-Za-z0-9]+)$/.exec(p);
+      if (spm) { const st = await custHandle.shopPayStatus(co, spm[1]); return st ? send(res, 200, st) : send(res, 404, { error: 'Not found' }); }
+      if (p === '/api/shop/pay-status') return send(res, 200, { enabled: custHandle.payEnabled(co) });
+
       if (p === '/api/stream') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
         const c = { res, user, role, co, sid: w.sid };

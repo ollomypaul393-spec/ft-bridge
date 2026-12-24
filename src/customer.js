@@ -91,9 +91,9 @@ export function customerRoutes(d) {
       await D.put('_payreq', ref, { ...pr, status: 'paid', doneAt: Date.now() });
       const o = D.get('orders', pr.orderId);
       if (o) {
-        const pay = { amount: pr.amount, method: methodFor(pr.phone), at: Date.now(), by: 'Customer app', ref: pr.reference, phone: pr.phone, alert: { st: 'sent', at: Date.now() } };
+        const pay = { amount: pr.amount, method: methodFor(pr.phone), at: Date.now(), by: pr.by || 'Customer app', ref: pr.reference, phone: pr.phone, alert: { st: 'sent', at: Date.now() } };
         await D.put('orders', pr.orderId, { ...o, payments: [...(o.payments || []), pay] });
-        await logEvent(D, { type: 'activity', who: (o.customerName || 'Customer') + ' (customer app)', role: 'customer', action: 'paid', what: `${pr.amount} on ${o.ticket} with ${pay.method} (Snippe ${pr.reference})`, coll: 'orders', docId: pr.orderId });
+        await logEvent(D, { type: 'activity', who: pr.by ? pr.by + ' (Snippe request)' : (o.customerName || 'Customer') + ' (customer app)', role: pr.by ? 'staff' : 'customer', action: 'paid', what: `${pr.amount} on ${o.ticket} with ${pay.method} (Snippe ${pr.reference})`, coll: 'orders', docId: pr.orderId });
         try { await notifyAll(E, { title: `💳 TSh ${pr.amount.toLocaleString('en-US')} · ${pay.method}`, body: `${o.ticket} · ${o.customerName || ''}\nPaid in the customer app`, tag: 'pay-' + ref }); } catch (e) { /* no devices */ }
       }
       return 'paid';
@@ -318,6 +318,34 @@ export function customerRoutes(d) {
 
     send(res, 404, { error: 'Not found' }); return true;
   };
+  /** Shop side: a worker sends a mobile money PIN prompt to the customer's phone for an order. */
+  handle.shopPay = async (co, req, { orderId, phone, amount, by }) => {
+    const D = scopes.get(co.id), E = ENV.get(co.id);
+    if (!payConfig(E, co).enabled || !env.PAY_CALLBACK_KEY) throw new Error('Mobile money (Snippe) is not switched on yet: add SNIPPE_API_KEY and PAY_CALLBACK_KEY in Render.');
+    const o = D.get('orders', String(orderId || '')); if (!o) throw new Error('Order not found');
+    const bal = Math.max(0, orderTotals(o).bal);
+    const amt = Math.round(+amount || bal);
+    if (!amt || amt < 100) throw new Error('Enter an amount (at least TSh 100).');
+    if (amt > bal) throw new Error('That is more than the balance on this order.');
+    const ph = localPhone(phone || o.phone); if (!/^0[67]\d{8}$/.test(ph)) throw new Error('Enter a valid mobile money number (07… or 06…)');
+    const ref = newPayRef(co);
+    await D.put('_payreq', ref, { orderId: String(orderId), ticket: o.ticket, amount: amt, phone: ph, status: 'pending', at: Date.now(), uid: 'shop', by: by || 'Shop' });
+    try {
+      const r = await startMobilePayment(E, co, { phone: ph, amount: amt, ref, customer: { name: o.customerName || 'Customer', ticket: o.ticket }, webhookUrl: `${siteFor(co, req)}/pay/snippe/${env.PAY_CALLBACK_KEY}` });
+      await D.put('_payreq', ref, { ...D.get('_payreq', ref), reference: r.reference });
+      return { ref, amount: amt, phone: ph };
+    } catch (e) { await D.put('_payreq', ref, { ...D.get('_payreq', ref), status: 'failed', note: e.message }); throw e; }
+  };
+  handle.shopPayStatus = async (co, ref) => {
+    const D = scopes.get(co.id); let pr = D.get('_payreq', ref); if (!pr) return null;
+    if (pr.status === 'pending' && pr.reference && Date.now() - (pr.checkedAt || pr.at) > 6000) {
+      await D.put('_payreq', ref, { ...pr, checkedAt: Date.now() });
+      try { await settle(co, ref); } catch (e) { /* next time */ }
+      pr = D.get('_payreq', ref);
+    }
+    return { status: pr.status, amount: pr.amount, ticket: pr.ticket, phone: pr.phone };
+  };
+  handle.payEnabled = (co) => payConfig(ENV.get(co.id), co).enabled && !!env.PAY_CALLBACK_KEY;
   handle.orderChanged = (co, b, a) => orderChanged(co, b, a).catch(() => {});
   handle.deliveryChanged = (co, b, a) => deliveryChanged(co, b, a).catch(() => {});
   return handle;
