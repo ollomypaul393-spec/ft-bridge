@@ -19,6 +19,7 @@ import { buildDailyReport, dayStr, localHM } from './report.js';
 import { nextTicket, pubIndex, validPub, orderPage } from './orderpage.js';
 import { qrPng, qrSvg } from './qr.js';
 import { legalPage } from './legal.js';
+import { seedPriceList } from './pricelists.js';
 import { customerRoutes } from './customer.js';
 import { openSession, checkSession, revokeSessions, pruneSessions, ipAllowed, noteIpTry, pinState, pinFailed, pinOk, withinHours, logEvent, listEvents, describeChange, forRole, deviceName, clientIp, pinHash, PIN_MAX_TRIES } from './security.js';
 
@@ -54,6 +55,7 @@ async function initDb() {
     await docs.init();
     pubIdx = new Map(COMPANIES.map((c) => [c.id, pubIndex(scopes.get(c.id))]));
     dbError = ''; console.log(`Database ready (${docs.kind}), ${docs.collections().length} collections`);
+    for (const co of COMPANIES) { try { if (await seedPriceList(scopes.get(co.id), co.id)) console.log(`Price list loaded for ${co.id}`); } catch (e) { console.error('price list', e.message); } }
   } catch (e) { dbError = e.message; console.error('Database not reachable:', e.message, '— retrying in 15 s'); setTimeout(initDb, 15000); }
 }
 

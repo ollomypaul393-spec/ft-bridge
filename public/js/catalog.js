@@ -1,6 +1,29 @@
 'use strict';
 /* ================= CATALOG & INVENTORY ================= */
 
+/* ---------- Price list (everyone) ---------- */
+let plQ='',plCat='';
+VIEWS.pricelist=()=>{
+  const s=S(),q=plQ.trim().toLowerCase();
+  const cats=[...new Set(s.priceList.map(p=>p.cat||'Garments'))];
+  const sv=SVC().filter(x=>s.priceList.some(p=>+p.prices[x.k]>0));
+  const list=s.priceList.filter(p=>(!plCat||(p.cat||'Garments')===plCat)&&(!q||p.name.toLowerCase().includes(q)||(p.cat||'').toLowerCase().includes(q)));
+  const shown=cats.filter(c=>list.some(p=>(p.cat||'Garments')===c));
+  return `<div class="toolbar"><input type="search" id="plSearch" class="grow" placeholder="Search: suit, shirt, carpet…" value="${esc(plQ)}" style="max-width:360px">
+    <button class="btn sm" data-act="copyPrices">Copy for WhatsApp</button><button class="btn sm" data-act="printPrices">Print</button>${inAdmin()?`<a class="btn sm" href="#prices">Edit prices</a>`:''}</div>
+   <div class="chips" style="margin:0 0 12px"><button class="chip ${!plCat?'on':''}" data-act="plCat" data-c="">All (${s.priceList.length})</button>${cats.map(c=>`<button class="chip ${plCat===c?'on':''}" data-act="plCat" data-c="${esc(c)}">${esc(c)} (${s.priceList.filter(p=>(p.cat||'Garments')===c).length})</button>`).join('')}</div>
+   <div id="plList">${shown.length?shown.map(c=>`<div class="card scroll" style="margin-bottom:12px"><h3 style="margin:0 0 8px">${esc(c)}</h3><table class="tbl"><tr><th>Item</th>${sv.map(x=>`<th class="num">${esc(x.label)}</th>`).join('')}</tr>${list.filter(p=>(p.cat||'Garments')===c).map(p=>`<tr><td><b>${esc(p.name)}</b></td>${sv.map(x=>`<td class="num">${+p.prices[x.k]?`${esc(s.currency)} ${num(p.prices[x.k])}`:'<span class="no">—</span>'}</td>`).join('')}</tr>`).join('')}</table></div>`).join(''):'<div class="card muted">Nothing matches your search.</div>'}</div>
+   <p class="small muted">Express service adds ${num(s.expressPct)}%.${inAdmin()?' Change prices in Catalog → Services & prices.':' Only an admin can change prices.'}</p>`;
+};
+document.addEventListener('input',e=>{if(e.target&&e.target.id==='plSearch'){plQ=e.target.value;const pos=e.target.selectionStart;render();const el=document.getElementById('plSearch');if(el){el.focus();try{el.setSelectionRange(pos,pos)}catch(x){}}}});
+Object.assign(ACT,{
+  plCat:a=>{plCat=a.dataset.c||'';render()},
+  printPrices:()=>{const s=S();const cats=[...new Set(s.priceList.map(p=>p.cat||'Garments'))];const sv=SVC().filter(x=>s.priceList.some(p=>+p.prices[x.k]>0));
+    const w=window.open('','_blank');if(!w){toast('Allow pop-ups to print');return}
+    w.document.write(`<html><head><title>${esc(s.shopName)} — Price list</title><style>body{font:14px system-ui,sans-serif;margin:24px;color:#111}h1{margin:0 0 4px}h2{margin:18px 0 6px;font-size:16px;border-bottom:2px solid #333}table{width:100%;border-collapse:collapse}td,th{padding:5px 6px;border-bottom:1px solid #ddd;text-align:left}td.n,th.n{text-align:right}.cols{columns:2;column-gap:28px}.blk{break-inside:avoid}</style></head><body><h1>${esc(s.shopName)}</h1><div>Price list (${esc(s.currency)})</div><div class="cols">${cats.map(c=>`<div class="blk"><h2>${esc(c)}</h2><table><tr><th>Item</th>${sv.map(x=>`<th class="n">${esc(x.label)}</th>`).join('')}</tr>${s.priceList.filter(p=>(p.cat||'Garments')===c).map(p=>`<tr><td>${esc(p.name)}</td>${sv.map(x=>`<td class="n">${+p.prices[x.k]?num(p.prices[x.k]):'—'}</td>`).join('')}</tr>`).join('')}</table></div>`).join('')}</div><p>Express service: +${num(s.expressPct)}%</p></body></html>`);
+    w.document.close();setTimeout(()=>{try{w.print()}catch(e){}},300)}
+});
+
 /* ---------- Services & prices ---------- */
 let pDraft=null,svDraft=null;
 FORM_ROUTES.add('prices');
@@ -20,7 +43,7 @@ VIEWS.prices=()=>{
    <div class="chips" style="margin:12px 0 0"><span class="small muted" style="align-self:center">Quick add:</span>${SVC_IDEAS.filter(n=>!SV.some(x=>x.label.toLowerCase()===n.toLowerCase())).map(n=>`<button class="chip" data-act="svAdd" data-n="${esc(n)}">+ ${esc(n)}</button>`).join('')}</div></div>
   <div class="toolbar"><h3 style="margin:0 12px 0 0">Price list</h3><span class="muted small grow">Set 0 when a garment doesn't get that service. Prices fill in automatically on new orders and can still be changed per order.</span><button class="btn" data-act="copyPrices">Copy for customers</button><button class="btn" data-act="addPrice">+ Add item</button></div>
   <div class="card scroll"><table class="items pl"><thead><tr><th>Category</th><th>Garment / item</th>${SV.map(x=>`<th>${esc(x.label)} (${esc(s.currency)})</th>`).join('')}<th></th></tr></thead><tbody id="plBody">
-   ${pDraft.map((p,i)=>`<tr><td><select data-f="sp" data-i="${i}" data-k="cat">${opts(PRICE_CATS,p.cat)}</select></td><td><input type="text" data-f="sp" data-i="${i}" data-k="name" value="${esc(p.name)}" placeholder="Name"></td>${SV.map(x=>`<td><input type="number" min="0" data-f="sp" data-i="${i}" data-k="${x.k}" value="${+p.prices[x.k]||0}"></td>`).join('')}<td class="x"><button class="xbtn" data-act="rmPrice" data-i="${i}">×</button></td></tr>`).join('')}
+   ${pDraft.map((p,i)=>`<tr><td><select data-f="sp" data-i="${i}" data-k="cat">${opts([...new Set([...pDraft.map(x=>x.cat),...PRICE_CATS])],p.cat)}</select></td><td><input type="text" data-f="sp" data-i="${i}" data-k="name" value="${esc(p.name)}" placeholder="Name"></td>${SV.map(x=>`<td><input type="number" min="0" data-f="sp" data-i="${i}" data-k="${x.k}" value="${+p.prices[x.k]||0}"></td>`).join('')}<td class="x"><button class="xbtn" data-act="rmPrice" data-i="${i}">×</button></td></tr>`).join('')}
   </tbody></table></div>
   <div class="row-actions"><button class="btn primary lg" data-act="savePrices">Save services &amp; prices</button><button class="btn" data-act="resetPrices">Discard changes</button></div></div>`;
 };

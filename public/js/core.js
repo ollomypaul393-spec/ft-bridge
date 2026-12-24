@@ -306,11 +306,11 @@ function receiptText(o){
 
 /* ================= navigation ================= */
 const PAGE_LABEL={access:'Security',cameras:'Cameras',reportlog:'Report log',spotchecks:'Spot checks',whatsapp:'WhatsApp & alerts',messages:'Messages',inout:'IN / OUT tracking',notifications:'Notifications',dispatch:'Dispatch',overdue:'Overdue dispensing',home:'Home services',packager:'Packager',tracking:'Tracking',lipa:'Lipa payments',refunds:'Refunds',ridercash:'Rider cash',closeday:'Close day',safe:'Branch safe',profile:'My profile',branches:'Branches',
-'my-day':'Reception',dashboard:'Dashboard',reports:'Reports','new-order':'New order',orders:'Orders',production:'Production board',delivery:'Pickup & delivery',issues:'Issues & claims',customers:'Customers',loyalty:'Loyalty programme',promotions:'Promotions',campaigns:'Campaigns',prices:'Services & prices',inventory:'Inventory',suppliers:'Suppliers',accounts:'Corporate accounts',invoices:'Invoices',payments:'Payments & cash-up',debtors:'Debtors',expenses:'Expenses',pnl:'Profit & loss',staff:'Staff & attendance',payroll:'Payroll',access:'Security',settings:'Shop settings'};
-const PAGE_ICON={cameras:'camera',reportlog:'reportlog',spotchecks:'spot',whatsapp:'wa',messages:'messages',inout:'inout',notifications:'bell',dispatch:'dispatch',overdue:'overdue',home:'home',packager:'packager',tracking:'tracking',lipa:'lipa',refunds:'refunds',ridercash:'ridercash',closeday:'closeday',safe:'safe',profile:'profile',branches:'branches','my-day':'myday',dashboard:'dashboard',reports:'reports','new-order':'plus',orders:'orders',production:'production',delivery:'delivery',issues:'issues',customers:'customers',loyalty:'loyalty',promotions:'promotions',campaigns:'campaigns',prices:'prices',inventory:'inventory',suppliers:'suppliers',accounts:'corporate',invoices:'invoice',payments:'payments',debtors:'debtors',expenses:'expenses',pnl:'pnl',staff:'staff',payroll:'payroll',access:'access',settings:'settings'};
+'my-day':'Reception',dashboard:'Dashboard',reports:'Reports','new-order':'New order',orders:'Orders',production:'Production board',delivery:'Pickup & delivery',issues:'Issues & claims',customers:'Customers',loyalty:'Loyalty programme',promotions:'Promotions',campaigns:'Campaigns',prices:'Services & prices',pricelist:'Price list',inventory:'Inventory',suppliers:'Suppliers',accounts:'Corporate accounts',invoices:'Invoices',payments:'Payments & cash-up',debtors:'Debtors',expenses:'Expenses',pnl:'Profit & loss',staff:'Staff & attendance',payroll:'Payroll',access:'Security',settings:'Shop settings'};
+const PAGE_ICON={cameras:'camera',reportlog:'reportlog',spotchecks:'spot',whatsapp:'wa',messages:'messages',inout:'inout',notifications:'bell',dispatch:'dispatch',overdue:'overdue',home:'home',packager:'packager',tracking:'tracking',lipa:'lipa',refunds:'refunds',ridercash:'ridercash',closeday:'closeday',safe:'safe',profile:'profile',branches:'branches','my-day':'myday',dashboard:'dashboard',reports:'reports','new-order':'plus',orders:'orders',production:'production',delivery:'delivery',issues:'issues',customers:'customers',loyalty:'loyalty',promotions:'promotions',campaigns:'campaigns',prices:'prices',pricelist:'prices',inventory:'inventory',suppliers:'suppliers',accounts:'corporate',invoices:'invoice',payments:'payments',debtors:'debtors',expenses:'expenses',pnl:'pnl',staff:'staff',payroll:'payroll',access:'access',settings:'settings'};
 const ADMIN_GROUPS=[
  {k:'overview',label:'Overview',icon:'g_home',items:['dashboard','my-day','messages','inout','notifications','reports','reportlog','spotchecks']},
- {k:'orders',label:'Orders & fulfilment',icon:'g_hanger',items:['new-order','orders','production','dispatch','overdue','delivery','home','packager','tracking','issues']},
+ {k:'orders',label:'Orders & fulfilment',icon:'g_hanger',items:['new-order','orders','pricelist','production','dispatch','overdue','delivery','home','packager','tracking','issues']},
  {k:'customers',label:'Customers & marketing',icon:'g_heart',items:['customers','loyalty','promotions','campaigns']},
  {k:'catalog',label:'Catalog & inventory',icon:'g_book',items:['prices','inventory','suppliers']},
  {k:'corporate',label:'Corporate invoicing',icon:'g_case',items:['accounts','invoices']},
@@ -319,9 +319,9 @@ const ADMIN_GROUPS=[
 ];
 const STAFF_GROUPS=[
  {k:'overview',label:'Overview',icon:'g_home',items:['my-day','messages','inout','notifications','reports']},
- {k:'orders',label:'Orders & fulfilment',icon:'g_hanger',items:['new-order','orders','production','dispatch','overdue','delivery','home','packager','tracking','issues']},
+ {k:'orders',label:'Orders & fulfilment',icon:'g_hanger',items:['new-order','orders','pricelist','production','dispatch','overdue','delivery','home','packager','tracking','issues']},
  {k:'customers',label:'Customers & finance',icon:'g_people',items:['customers','lipa','refunds','ridercash','closeday','safe']},
- {k:'catalog',label:'Catalog & inventory',icon:'g_book',items:['inventory','prices']},
+ {k:'catalog',label:'Catalog & inventory',icon:'g_book',items:['inventory']},
  {k:'settings',label:'Settings & profile',icon:'g_gear',items:['profile']}
 ];
 const groups=()=>inAdmin()?ADMIN_GROUPS:STAFF_GROUPS;
